@@ -44,9 +44,27 @@ const check = (name, ok, detail = "") => { console.log(`${ok ? "OK  " : "FAIL"} 
   check("versio: app.js ja sw.js samassa", appV && appV === swV, `${appV} / ${swV}`);
   check("sw: verkko ensin ohittaa HTTP-välimuistin", swSrc.includes('cache: "no-cache"'));
 }
+// Keksityt terveystiedot (v0.9.0) samassa muodossa kuin oma palvelin kirjoittaa ne Firestoreen.
+const paivia = n => Array.from({ length: n }, (_, i) => { const d = new Date(Date.now() - (n - i) * 864e5); return d.toISOString().slice(0, 10); });
+function terveysdata() {
+  const docs = {}, kaikki = paivia(500), raja = kaikki[400];
+  for (const vuosi of new Set(kaikki.map(p => p.slice(0, 4)))) {
+    const paivat = kaikki.filter(p => p.startsWith(vuosi)), laite = p => p < raja ? "Kello A" : "Kello B";
+    docs["terveys/" + vuosi] = { vuosi: +vuosi, paivat, arvot: { uni_h: paivat.map((_, i) => i % 9 ? 7 + (i % 5) / 4 : null), askeleet: paivat.map((_, i) => 6000 + i % 7 * 500) },
+      lahteet: { uni_h: paivat.map((p, i) => i % 9 ? laite(p) : null), askeleet: paivat.map(laite) },
+      liikunta: paivat.filter((_, i) => i % 30 === 0).map(pvm => ({ pvm, alku: "10:00", laji: "Juoksu", kesto_min: 30, matka_km: 5.2, kcal: 300, syke: 140, lahde: laite(pvm) })) };
+  }
+  const eilen = kaikki.at(-1), koe = (avain, nimi, ryhma, arvo, viite_ala, viite_yla, tila, merkki = "") => ({ avain, nimi, lyhenne: avain.toUpperCase(), ryhma, merkki, arvo, yksikko: "mmol/l", viite_ala, viite_yla, tila, huomio: "" });
+  docs["terveys/yhteenveto"] = { muoto: "terveys-1", paivitetty: eilen + "T10:40:00+02:00", labrat: 2,
+    mittarit: [{ k: "uni_h", n: "Uni", u: "h", d: 2, ryhma: "Uni", huomio: "" }, { k: "askeleet", n: "Askeleet", u: "", d: 0, ryhma: "Liike", huomio: "" }],
+    viimeisin: { uni_h: { arvo: 7.5, pvm: eilen, lahde: "Kello B", ka30: 7.25 }, askeleet: { arvo: 12345, pvm: eilen, lahde: "Kello B", ka30: null } } };
+  docs["laboratorio/lab-2"] = { pvm: "2026-02-01", laboratorio: "Testilab", tulokset: [koe("aaa", "Koe A", "Sydän", 9.5, null, 5, "yli"), koe("bbb", "Koe B sukupuolihormoneja sitova glomerulussuodosnopeus", "Maksa", 20, 0, 50, "ok"), koe("ccc", "Koe C", "Vitamiinit", 128, 50, null, "ok", ">"), koe("ddd", "Koe D", "Verenkuva", 11, null, null, null)] };
+  docs["laboratorio/lab-1"] = { pvm: "2025-02-01", laboratorio: "Testilab", tulokset: [koe("aaa", "Koe A", "Sydän", 4.5, null, 5, "ok")] };
+  return docs;
+}
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
 try {
-  for (const scheme of ["dark", "light"]) {
+  for (const scheme of (process.env.SCHEMES || "dark,light").split(",")) { // SCHEMES=dark ajaa vain yhden teeman
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme, acceptDownloads: true });
     const pg = await ctx.newPage();
     const errors = []; pg.on("pageerror", e => errors.push(e.message));
@@ -136,6 +154,28 @@ try {
     await pg.selectOption("#madd", "__oma"); await W(200); await pg.fill("[data-k=vyötärö]", "100");
     await pg.click("#msave"); await W(300);
     check("keho: mittaus tallentui", await pg.locator("details.card").count() === 3);
+    // v0.9.0: Terveys-osio. Nappi näkyy vasta, kun oma palvelin on vienyt tietoja.
+    check("terveys: ei nappia ilman tietoja", await pg.locator("#terveys").count() === 0);
+    await pg.evaluate(d => { for (const [k, v] of Object.entries(d)) window.__store.set("users/test-uid/" + k, v); }, terveysdata());
+    await pg.fill("#wkg", "99"); await pg.click("#wadd"); await W(250);
+    await pg.click("#terveys"); await W(250);
+    check("terveys: viimeisimmät arvot", (await pg.locator(".tile[data-hm=uni_h] .tl-v").textContent()) === "7\u00a0h 30\u00a0min" && (await pg.locator(".tile[data-hm=askeleet] .tl-v").textContent()) === "12\u00a0345");
+    check("terveys: kaavio ja päivittäiset arvot", await pg.locator("#hchart .hp").count() > 60);
+    await pg.locator("#hchart svg").click({ position: { x: 200, y: 80 } }); await W(100);
+    check("terveys: kaavion napautus näyttää arvon", /7 h|8 h/.test((await pg.locator("#hchart .tip").textContent()).replace(/\u00a0/g, " ")));
+    await pg.click("[data-jakso=kaikki]"); await W(150);
+    check("terveys: eri laitteet omina viivoinaan", await pg.locator("#hchart .tpath").count() === 2 && (await pg.locator("#hcard").textContent()).includes("Kello B, Kello A"));
+    await pg.click(".chip[data-hm=askeleet]"); await W(150);
+    check("terveys: mittarin vaihto", (await pg.locator("#hcard h3").textContent()) === "Askeleet");
+    check("terveys: liikunta", await pg.locator(".list-item", { hasText: "Juoksu" }).count() === 8);
+    check("terveys: ei vaakavieritystä", await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await pg.click("[data-osa=labrat]"); await W(150);
+    check("labrat: viitearvon ylitys erikseen", (await pg.locator("#labulk").textContent()).includes("Koe A") && await pg.locator("#labulk .lab").count() === 1);
+    check("labrat: ei vaakavieritystä", await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    check("labrat: edellinen tulos vertailuna", (await pg.locator("#labulk").textContent()).includes("Edellinen 4,5"));
+    check("labrat: kaikki kokeet ja mittausalueen ylitys", await pg.locator(".lab").count() === 4 && (await pg.locator(".lab", { hasText: "Koe C" }).textContent()).includes(">128"));
+    await pg.click("#hback"); await W(150);
+    check("terveys: takaisin Kehoon", (await pg.locator("h1").textContent()) === "Keho");
     // vienti
     const downloads = []; pg.on("download", d => downloads.push(d));
     await pg.click("[data-tab=vienti]"); await W(150); await pg.click("#exp"); await W(2800);
@@ -164,6 +204,7 @@ try {
     check("lähetys: koko varmuuskopio perille", eka.koodi === 202 && eka.polku === "/api/v1/import/gymtracker" && vast.esikyselyt > 0
       && eka.data.muoto === "treeni-varmuuskopio-1" && !!eka.data.viety && ["ohjelmat", "treenikerrat", "kehonpaino", "kaynnit", "mittaukset"].every(k => eka.data[k].length > 0) && eka.data.kehonpaino.some(p => p.paino_kg === 99.1));
     check("lähetys: avain ei ole mukana datassa", !JSON.stringify(eka.data).includes("testiavain"));
+    check("lähetys: terveystiedot eivät kierrä takaisin", !JSON.stringify(eka.data).includes("Testilab"));
     check("lähetys: aika näkyy", /klo \d\d\.\d\d/.test(await lstat()));
     await W(2300); await pg.evaluate(() => dispatchEvent(new Event("online"))); await W(2300);
     check("lähetys: muuttumatonta dataa ei lähetetä heti uudelleen", vast.saadut.at(-1) === eka);
@@ -200,6 +241,9 @@ try {
     await pg.fill("input[name=e]", "toinen@example.com"); await pg.fill("input[name=p]", "x"); await pg.click("button[type=submit]"); await W(300);
     await pg.click("[data-tab=vienti]"); await W(150); await pg.setInputFiles("#imp", path.join(here, "fixture.json")); await W(2600);
     check("lähetys: toisen käyttäjän dataa ei lähetetä", vast.saadut.length === ennen && await pg.locator("#lota").count() === 1);
+    await pg.click("[data-tab=paino]"); await W(200);
+    check("terveys: toinen käyttäjä ei näe nappia", await pg.locator("#terveys").count() === 0);
+    await pg.click("[data-tab=vienti]"); await W(150);
     await pg.click("#logout"); await W(200); await pg.evaluate(() => { window.__uid = "test-uid"; window.__fromCache = true; });
     await pg.fill("input[name=e]", "testi@example.com"); await pg.fill("input[name=p]", "x"); await pg.click("button[type=submit]"); await W(300);
     await pg.click("[data-tab=vienti]"); await W(150);

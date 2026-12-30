@@ -9,3 +9,8 @@ sarjat_*.json
 node_modules/
 # Testien keksitty data (tests/fixture.json, package.json) on sallittu
 !tests/*.json
+# Terveystiedot ja laboratorioraportit eivät kuulu repoon
+*.pdf
+*labrat*.json
+puhti*.json
+terveys*.json

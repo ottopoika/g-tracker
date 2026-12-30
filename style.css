@@ -390,3 +390,29 @@ html.splashing,html.splashing body{background:var(--brand-red)}
 .slot.is-tehty h3,.wk-row.is-tehty .wk-n{color:var(--text)}
 .week-grid div.full::after{content:"✓";position:absolute;top:4px;right:6px;font-size:11px;font-weight:800;color:var(--good)}
 .slot.is-perfect{border-color:var(--gold)}
+
+/* ---------- v0.9.0: Terveys ---------- */
+.hbtn{display:flex;align-items:center;gap:14px;width:100%;text-align:left;font-weight:400}
+.hbtn svg{width:28px;height:28px;flex:none;fill:none;stroke:var(--accent-text);stroke-width:1.9;stroke-linejoin:round}
+.hbtn span{flex:1;min-width:0} .hbtn b{display:block;font-weight:700} .hbtn small{font-size:14px;color:var(--text2)}
+.hbtn i{font-style:normal;font-size:24px;color:var(--text2)}
+.seg2{display:grid;grid-template-columns:1fr 1fr;gap:4px;padding:4px;margin:14px 0;background:var(--s2);border-radius:var(--r-m)}
+.seg2 button{min-height:44px;padding:8px;background:none;color:var(--text2);border-radius:var(--r-s)}
+.seg2 button.sel{background:var(--s1);color:var(--text)}
+.tl-v.tl-h{font-size:24px;line-height:39px;white-space:nowrap}
+#hcard .tl-d span,.tile[data-hm] .tl-d span{color:var(--text2)}
+#hcard .chip{min-height:40px}
+.chart .tpath{fill:none;stroke-linejoin:round}
+.chart .hp{fill:var(--chart)} .chart .hp.dv1{fill:var(--blue)} .chart .hp.dv2{fill:var(--violet)}
+.chart .tpath.dv1{stroke:var(--blue)} .chart .tpath.dv2{stroke:var(--violet)}
+.dkey::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;margin:0 4px 0 2px;background:var(--chart)}
+.dkey.dv1::before{background:var(--blue)} .dkey.dv2::before{background:var(--violet)}
+#hchart svg{cursor:pointer}
+.lab{padding:14px 0;border-bottom:1px solid var(--line)} .lab:first-child{padding-top:0} .lab:last-child{border-bottom:0;padding-bottom:0}
+.lab-s{font-size:13px;margin-top:2px} .lab-s span{font-weight:600} .lab-ok{color:var(--good)}
+.lab-n{min-width:0;overflow-wrap:anywhere;-webkit-hyphens:auto;hyphens:auto}
+.lab-v{text-align:right;flex:none;max-width:55%;font-size:14px} .lab-v b{font-size:20px;font-weight:800;letter-spacing:-.02em}
+.lbar{position:relative;height:8px;margin:10px 0 6px;border-radius:99px;background:var(--s3)}
+.lbar i{position:absolute;top:0;bottom:0;border-radius:99px;background:color-mix(in srgb,var(--good) 45%,transparent)}
+.lbar b{position:absolute;top:50%;width:14px;height:14px;margin:-7px 0 0 -7px;border-radius:50%;background:var(--good);border:2px solid var(--s1)}
+.lbar b.out{background:var(--warn)}
