@@ -436,3 +436,8 @@ html.splashing,html.splashing body{background:var(--brand-red)}
 .info-in p.info-l{font-size:13px;margin-top:18px} .info-l a{color:var(--accent-text)}
 @media (min-width:700px){#info{margin:auto}}
 @media (prefers-color-scheme:light){.htag.viite{color:#8a5200}.htag.oma{color:#1a5cbd}}
+
+/* ---------- v0.11.0: ajanjaksot ---------- */
+.jaksot{display:grid;grid-template-columns:repeat(6,1fr);gap:2px;padding:3px;margin:8px 0 12px;background:var(--s2);border-radius:var(--r-m)}
+.jaksot button{min-height:44px;padding:4px 0;font-size:14px;background:none;color:var(--text2);border-radius:var(--r-s);white-space:nowrap}
+.jaksot button.sel{background:var(--accent);color:var(--accent-ink)}

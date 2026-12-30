@@ -173,6 +173,16 @@ try {
     check("lisätiedot: VO2max-luokka iän mukaan", (await pg.locator("#info .info-nyt").textContent()).includes("Hyvä ikäryhmässäsi"));
     await pg.click("#info-x"); await W(150);
     check("lisätiedot: sulkeutuu ja huomio päivittyy", await pg.locator("#info").count() === 0 && (await ruutu("vo2max").locator(".tl-i").textContent()).includes("Hyvä"));
+    // v0.11.0: ajanjaksot
+    check("jaksot: kuusi vaihtoehtoa", (await pg.locator("[data-jakso]").allTextContents()).join() === "1 vk,1 kk,3 kk,6 kk,1 v,Kaikki");
+    await pg.click("[data-jakso='7']"); await W(120);
+    const viikko = await pg.locator("#hchart .hp").count(), akseli = await pg.locator("#hchart .ax").allTextContents();
+    check("jaksot: viikko päivittäin", viikko >= 5 && viikko <= 7 && akseli.some(t => /^(ma|ti|ke|to|pe|la|su)$/.test(t)), `${viikko}: ${akseli}`);
+    await pg.click("[data-jakso='30']"); await W(120);
+    check("jaksot: kuukausi päivittäin", await pg.locator("#hchart .hp").count() > 20 && (await pg.locator("#hcard").textContent()).includes("Päivittäiset"));
+    await pg.click("[data-jakso='180']"); await W(120);
+    check("jaksot: puoli vuotta viikoittain", (await pg.locator("#hcard").textContent()).includes("Viikkokeskiarvot"));
+    await pg.click("[data-jakso='90']"); await W(120);
     await pg.locator("#hchart svg").click({ position: { x: 200, y: 80 } }); await W(100);
     check("terveys: kaavion napautus näyttää arvon", /7 h|8 h/.test((await pg.locator("#hchart .tip").textContent()).replace(/\u00a0/g, " ")));
     await pg.click("[data-jakso=kaikki]"); await W(150);
@@ -192,6 +202,16 @@ try {
     await pg.keyboard.press("Escape"); await W(150);
     await pg.click("#hback"); await W(150);
     check("terveys: takaisin Kehoon", (await pg.locator("h1").textContent()) === "Keho");
+    // v0.11.0: varmuuskopiomuistutus seuraa automaattista kopiota, jos sellainen on
+    const kopio = async pv => { await pg.evaluate(pv => { const k = "users/test-uid/terveys/yhteenveto", d = new Date(Date.now() - pv * 864e5).toISOString(); window.__store.set(k, { ...window.__store.get(k), varmuuskopio: { drive: pv === null ? null : d, treenit: d.slice(0, 10) } }); }, pv);
+      await pg.click("[data-tab=paino]"); await pg.fill("#wkg", "99"); await pg.click("#wadd"); await W(200); await pg.click("[data-tab=tanaan]"); await W(200); return pg.locator(".banner").allTextContents(); };
+    await pg.click("[data-tab=tanaan]"); await W(200);
+    check("muistutus: ilman automaattista kopiota ennallaan", (await pg.locator(".banner").textContent()).includes("Vie data iCloudiin"));
+    check("muistutus: tuore automaattinen kopio piilottaa", (await kopio(1)).length === 0);
+    await pg.click("[data-tab=vienti]"); await W(150);
+    check("muistutus: kopion päivä Data-välilehdellä", await pg.locator("#autokopio").count() === 1);
+    check("muistutus: myöhässä oleva kopio varoittaa", (await kopio(9)).join().includes("9 päivää vanha"));
+    check("muistutus: puuttuva kopio varoittaa", (await kopio(null)).join().includes("ei ole vielä onnistunut"));
     // vienti
     const downloads = []; pg.on("download", d => downloads.push(d));
     await pg.click("[data-tab=vienti]"); await W(150); await pg.click("#exp"); await W(2800);

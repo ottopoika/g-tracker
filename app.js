@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.10.0";
+const VERSION = "0.11.0";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -163,7 +163,7 @@ onAuthStateChanged(auth, user => {
   unsub.push(onSnapshot(userCol("mittaukset"), { includeMetadataChanges: true }, snap => { if (!freshData("mittaukset", snap)) return; S.mittaukset = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, onErr));
   unsub.push(onSnapshot(userCol("kaynnit"), { includeMetadataChanges: true }, snap => { if (!freshData("kaynnit", snap)) return; S.kaynnit = snap.docs.map(d => ({ id: d.id, ...d.data() })); }, onErr));
   // v0.9.0: vain yhteenveto (1 luku). Historia ja labrat haetaan vasta, kun Terveys avataan.
-  unsub.push(onSnapshot(userDoc("terveys", "yhteenveto"), snap => { TERV.yht = snap.exists() ? snap.data() : null; if (S.tab === "paino") render(); }, e => console.error(e)));
+  unsub.push(onSnapshot(userDoc("terveys", "yhteenveto"), snap => { const eka = !TERV.ladattu; TERV.yht = snap.exists() ? snap.data() : null; TERV.ladattu = true; if (eka || S.tab === "paino") render(); }, e => { console.error(e); TERV.ladattu = true; }));
 });
 // Pelkkä metatiedon muutos (välimuisti → palvelimen vahvistama) ei piirrä näkymää uudelleen. Palauttaa true, kun sisältö muuttui.
 function freshData(name, snap) {
@@ -406,9 +406,15 @@ function renderToday() {
   $view.querySelectorAll("[data-open]").forEach(b => b.onclick = () => { S.editId = b.dataset.open; S._leave = null; render(); });
   document.getElementById("next").onclick = () => { if (firstOpen < 0 || confirm("Siirrytäänkö seuraavaan viikkoon? Tekemättömät treenit merkitään väliin jätetyiksi.")) nextWeek(p, w); };
 }
+// v0.11.0: palvelimen ulkoinen varmuuskopio (terveys/yhteenveto). Kopio on ajan tasalla vain, jos myös treenien haku toimii.
+// null = automaattista kopiota ei ole käytössä, "" = käytössä, mutta jompikumpi vaihe ei ole vielä onnistunut.
+function autoBackupDate() { const v = TERV.yht?.varmuuskopio; if (!v) return null; return v.drive && v.treenit ? [v.drive.slice(0, 10), v.treenit.slice(0, 10)].sort()[0] : ""; }
 function exportBanner() {
   const last = S.meta?.viimeVienti; const n = S.kerrat.filter(k => k.lahde === "sovellus" && k.tila !== "valiin").length;
   if (!n) return "";
+  if (!TERV.ladattu) return ""; // ei vielä tiedossa, onko automaattinen kopio käytössä
+  const auto = autoBackupDate();
+  if (auto !== null) { const pv = auto ? daysBetween(auto, todayISO()) : Infinity; return pv > 7 ? `<div class="banner">${auto ? `Automaattinen varmuuskopio on ${pv} päivää vanha` : "Automaattinen varmuuskopio ei ole vielä onnistunut"}. Tarkista, että palvelin on päällä ja kirjautunut Pump Clubiin.</div>` : ""; }
   const days = last ? Math.floor((Date.now() - new Date(last).getTime()) / 864e5) : Infinity;
   return days > 14 ? `<div class="banner">Edellisestä omasta varmuuskopiosta on ${last ? days + " päivää" : "ei vielä yhtään"}. Vie data iCloudiin Data-välilehdeltä.</div>` : "";
 }
@@ -1011,10 +1017,11 @@ function renderMeasurementForm() {
 // ----- Terveys (v0.9.0) -----
 // Oma palvelin kirjoittaa tiedot Firestoreen (terveys/yhteenveto, terveys/{vuosi}, laboratorio/{id}). Sovellus vain lukee niitä.
 // Nappi näkyy vain käyttäjälle, jolla on terveystietoja.
-const tervAlku = () => ({ yht: null, vuodet: null, labrat: null, auki: false, osa: "yleis", mittari: "uni_h", jakso: "90", liikuntaKaikki: false });
+const tervAlku = () => ({ yht: null, ladattu: false, vuodet: null, labrat: null, auki: false, osa: "yleis", mittari: "uni_h", jakso: "90", liikuntaKaikki: false });
 const TERV = tervAlku();
 const TERV_RUUDUT = ["uni_h", "hrv_ms", "leposyke", "body_battery", "askeleet", "vo2max"];
-const TERV_JAKSOT = [["90", "3 kk"], ["365", "1 v"], ["kaikki", "Kaikki"]];
+const TERV_JAKSOT = [["7", "1 vk"], ["30", "1 kk"], ["90", "3 kk"], ["180", "6 kk"], ["365", "1 v"], ["kaikki", "Kaikki"]];
+const jaksoTyyppi = j => j === "kaikki" ? "kk" : +j > 90 ? "vk" : "pv"; // päiväarvot, viikko- tai kuukausikeskiarvot
 const LAB_RYHMAT = ["Verensokeri", "Sydän", "Hormonit", "Munuaiset", "Maksa", "Kivennäisaineet", "Kilpirauhanen", "Vitamiinit", "Verenkuva"];
 const tervM = k => TERV.yht?.mittarit?.find(m => m.k === k) || { k, n: k, u: "", d: 0 };
 const fmtBig = (v, d) => { const [a, b] = fmtN(v, d).split(","); return a.replace(/\B(?=(\d{3})+$)/g, "\u00a0") + (b ? "," + b : ""); };
@@ -1036,12 +1043,12 @@ const isoMinus = days => { const d = new Date(todayISO() + "T12:00:00Z"); d.setU
 function healthSeries(k, jakso, paivittain) {
   const alku = jakso === "kaikki" ? "" : isoMinus(+jakso - 1), pts = [];
   for (const v of TERV.vuodet || []) { const a = v.arvot?.[k]; if (a) v.paivat.forEach((pvm, i) => { if (a[i] != null && pvm >= alku) pts.push({ pvm, v: a[i], laite: v.lahteet?.[k]?.[i] || "" }); }); }
-  if (jakso === "90" || paivittain) return pts;
-  // 1 v = viikkokeskiarvot, kaikki = kuukausikeskiarvot. Eri laitteiden lukuja ei lasketa samaan keskiarvoon.
+  const tyyppi = jaksoTyyppi(jakso); if (tyyppi === "pv" || paivittain) return pts;
+  // 6 kk ja 1 v = viikkokeskiarvot, kaikki = kuukausikeskiarvot. Eri laitteiden lukuja ei lasketa samaan keskiarvoon.
   const ryh = new Map();
   for (const p of pts) {
     let avain = p.pvm.slice(0, 7) + "-15";
-    if (jakso === "365") { const d = new Date(p.pvm + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); avain = d.toISOString().slice(0, 10); }
+    if (tyyppi === "vk") { const d = new Date(p.pvm + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - (d.getUTCDay() + 6) % 7); avain = d.toISOString().slice(0, 10); }
     const id = avain + "|" + p.laite, r = ryh.get(id) || { pvm: avain, laite: p.laite, s: 0, n: 0 }; r.s += p.v; r.n++; ryh.set(id, r);
   }
   return [...ryh.values()].map(r => ({ pvm: r.pvm, laite: r.laite, v: r.s / r.n, n: r.n })).sort((a, b) => a.pvm.localeCompare(b.pvm) || a.laite.localeCompare(b.laite));
@@ -1055,13 +1062,20 @@ function healthChart(k) {
   let lo = Math.min(...vs), hi = Math.max(...vs); const pad = (hi - lo) * 0.12 || Math.max(1, hi * 0.02); lo = Math.max(0, lo - pad); hi += pad;
   const X = t => L + (W - L - R) * ((t - t0) / ((t1 - t0) || 1)), Y = v => T + (H - T - B) * (1 - (v - lo) / (hi - lo));
   const kohta = pts.map(p => [X(Date.parse(p.pvm)), Y(p.v)]);
-  const vali = { "90": 10, "365": 30, kaikki: 100 }[TERV.jakso]; // pidempi tauko katkaisee viivan
+  const tyyppi = jaksoTyyppi(TERV.jakso), vali = { pv: 10, vk: 30, kk: 100 }[tyyppi]; // pidempi tauko katkaisee viivan
   let g = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(`${m.n}, ${fiDate(pts[0].pvm)}–${fiDate(pts[pts.length - 1].pvm)}: pienin ${fmtT(Math.min(...vs), m)}, suurin ${fmtT(Math.max(...vs), m)}`)}">`;
-  [0.1, 0.5, 0.9].forEach(f => { const v = lo + (hi - lo) * f; g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${L - 6}" y="${Y(v) + 4}" class="ax" text-anchor="end">${fmtBig(v, hi - lo < 5 ? 1 : 0)}</text>`; });
+  // tasavälit: askel 1, 2 tai 5 × 10ⁿ, jotta akselin luvut ovat täsmälliset
+  const raaka = (hi - lo) / 3, kertaluku = 10 ** Math.floor(Math.log10(raaka)), askel = [1, 2, 5, 10].find(a => a * kertaluku >= raaka) * kertaluku;
+  const viivat = []; for (let i = Math.ceil(lo / askel); i * askel <= hi; i++) viivat.push(i * askel);
+  viivat.forEach(v => { g += `<line x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}" class="grid"/><text x="${L - 6}" y="${Y(v) + 4}" class="ax" text-anchor="end">${fmtBig(v, askel < 1 ? (askel < 0.1 ? 2 : 1) : 0)}${m.u === "h" ? " h" : ""}</text>`; });
   const KK = ["tammi", "helmi", "maalis", "huhti", "touko", "kesä", "heinä", "elo", "syys", "loka", "marras", "joulu"];
   const d = new Date(pts[0].pvm + "T00:00:00Z"); d.setUTCDate(1); const kkVali = Math.max(1, Math.ceil((t1 - t0) / 864e5 / 30.4 / 6)), vuosina = (t1 - t0) / 864e5 > 800;
   let vika = -99;
-  for (d.setUTCMonth(d.getUTCMonth() + 1); +d <= t1; d.setUTCMonth(d.getUTCMonth() + (vuosina ? 1 : kkVali))) {
+  if (+TERV.jakso <= 30) { // lyhyt jakso: viikonpäivät tai päivämäärät
+    const n = Math.round((t1 - t0) / 864e5), hyppy = TERV.jakso === "7" ? 1 : Math.max(1, Math.ceil(n / 5));
+    for (let i = 0; i <= n; i += hyppy) { const q = new Date(t0 + i * 864e5), x = X(+q);
+      g += `<text x="${x}" y="${H - 8}" class="ax" text-anchor="${x > W - 24 ? "end" : "middle"}">${TERV.jakso === "7" ? ["su", "ma", "ti", "ke", "to", "pe", "la"][q.getUTCDay()] : `${q.getUTCDate()}.${q.getUTCMonth() + 1}.`}</text>`; }
+  } else for (d.setUTCMonth(d.getUTCMonth() + 1); +d <= t1; d.setUTCMonth(d.getUTCMonth() + (vuosina ? 1 : kkVali))) {
     if (vuosina && d.getUTCMonth()) continue;
     const x = X(+d); if (x - vika < 38 || x > W - 16) continue; vika = x;
     g += `<text x="${x}" y="${H - 8}" class="ax" text-anchor="middle">${vuosina ? d.getUTCFullYear() : KK[d.getUTCMonth()]}</text>`;
@@ -1076,7 +1090,7 @@ function healthChart(k) {
   kohta.forEach(([x, y], i) => g += `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="${pts.length > 60 ? 1.6 : 3}" class="hp ${vari(pts[i].laite)}"/>`);
   g += `<circle r="5" class="tp" id="hsel" visibility="hidden"/></svg>`;
   const ka = vs.reduce((a, b) => a + b, 0) / vs.length;
-  const selite = [{ "90": "Päivittäiset arvot.", "365": "Viikkokeskiarvot.", kaikki: "Kuukausikeskiarvot." }[TERV.jakso],
+  const selite = [{ pv: "Päivittäiset arvot.", vk: "Viikkokeskiarvot.", kk: "Kuukausikeskiarvot." }[tyyppi],
     laitteet.length > 1 ? `Laitteet: ${laitteet.map(l => `<span class="dkey ${vari(l)}">${esc(l)}</span>`).join(", ")}. Ne mittaavat eri tavoin, joten tasot eivät ole suoraan vertailukelpoisia.` : `Laite: ${esc(laitteet[0])}. Keskiarvo ${fmtT(ka, m)}.`, esc(m.huomio)].filter(Boolean).join(" ");
   return `<div class="chartwrap" id="hchart">${g}<div class="tip" hidden></div></div><p class="muted" style="font-size:13px">${selite}</p>`;
 }
@@ -1087,7 +1101,7 @@ function bindHealthChart() {
     const r = svg.getBoundingClientRect(), x = (e.clientX - r.left) * TK.W / r.width; let i = 0, ero = Infinity;
     cs.forEach((c, j) => { const q = Math.abs(+c.getAttribute("cx") - x); if (q < ero) { ero = q; i = j; } });
     const p = pts[i], cx = +cs[i].getAttribute("cx"), cy = +cs[i].getAttribute("cy"); sel.setAttribute("cx", cx); sel.setAttribute("cy", cy); sel.setAttribute("visibility", "visible");
-    const aika = TERV.jakso === "90" ? fiDate(p.pvm) : TERV.jakso === "365" ? `viikko alkaen ${fiDate(p.pvm)}` : `${+p.pvm.slice(5, 7)}/${p.pvm.slice(0, 4)}`;
+    const aika = jaksoTyyppi(TERV.jakso) === "pv" ? fiDate(p.pvm) : jaksoTyyppi(TERV.jakso) === "vk" ? `viikko alkaen ${fiDate(p.pvm)}` : `${+p.pvm.slice(5, 7)}/${p.pvm.slice(0, 4)}`;
     tip.innerHTML = `<b>${fmtT(p.v, m)}</b><br>${aika} · ${esc(p.laite)}`; tip.hidden = false;
     const s = r.width / TK.W; tip.style.left = Math.max(4, Math.min(r.width - 170, cx * s - 70)) + "px"; tip.style.top = Math.max(0, cy * s - 62) + "px";
   };
@@ -1266,7 +1280,7 @@ function healthOverview() {
       ${h.tagit.length ? `<div class="htags">${tagHtml(h.tagit)}</div>` : ""}<div class="tl-i">${esc(h.teksti)}</div>
       <div class="tl-d"><span>${x.ka30 != null ? `ka. ${fmtT(x.ka30, m)} / 30 pv<br>` : ""}${relAgo(x.pvm)} · ${esc(x.lahde)}</span></div></button>${infoBtn("info", k, m.n)}</div>`; }).join("")}</div>
     <h2>Kehitys</h2><div class="chips" id="hchips">${ms.map(m => chip("hm", m.k, m.n, TERV.mittari === m.k)).join("")}</div>
-    <div class="card" id="hcard"><div class="row space" style="flex-wrap:wrap;margin-bottom:8px"><div class="row" style="gap:2px"><h3>${esc(tervM(TERV.mittari).n)}</h3>${infoBtn("info", TERV.mittari, tervM(TERV.mittari).n)}</div><div class="row" style="gap:4px">${TERV_JAKSOT.map(([k, n]) => chip("jakso", k, n, TERV.jakso === k)).join("")}</div></div>${(h => `<p class="tl-i" id="hinsight">${tagHtml(h.tagit)} ${esc(h.teksti)}</p>`)(healthInsight(TERV.mittari))}${healthChart(TERV.mittari)}</div>
+    <div class="card" id="hcard"><div class="row" style="gap:2px"><h3>${esc(tervM(TERV.mittari).n)}</h3>${infoBtn("info", TERV.mittari, tervM(TERV.mittari).n)}</div><div class="jaksot" role="group" aria-label="Ajanjakso">${TERV_JAKSOT.map(([k, n]) => `<button class="${TERV.jakso === k ? "sel" : ""}" data-jakso="${k}" aria-pressed="${TERV.jakso === k}">${n}</button>`).join("")}</div>${(h => `<p class="tl-i" id="hinsight">${tagHtml(h.tagit)} ${esc(h.teksti)}</p>`)(healthInsight(TERV.mittari))}${healthChart(TERV.mittari)}</div>
     <h2>Liikunta</h2>${!TERV.vuodet ? `<p class="muted">Haetaan…</p>` : liik.length ? `<p class="muted" style="font-size:14px;margin-top:-6px">Salitreenit löytyvät Historiasta.</p>${liik.slice(0, TERV.liikuntaKaikki ? 1e9 : 8).map(l => `<div class="list-item row space"><div><b>${esc(l.laji)}</b><div class="muted" style="font-size:14px">${fiDate(l.pvm)} · ${esc(l.lahde)}</div></div>
       <div class="muted num" style="text-align:right;font-size:15px">${[l.kesto_min ? `${l.kesto_min} min` : "", l.matka_km ? `${fmtN(l.matka_km)} km` : "", l.syke ? `syke ${l.syke}` : ""].filter(Boolean).join(" · ")}</div></div>`).join("")}
       ${!TERV.liikuntaKaikki && liik.length > 8 ? `<button class="ghost block" id="lkaikki">Näytä kaikki (${liik.length})</button>` : ""}` : `<p class="muted">Ei muita liikuntasuorituksia.</p>`}`;
@@ -1379,6 +1393,7 @@ function renderData() {
     <div class="card stack"><h3>Vie varmuuskopio</h3>
       <p class="muted small">Tallenna tiedostot iCloud Driveen, esim. kansioon Treenit. Tiedostot aukeavat Excelissä ja Numbersissa, ja tekoäly osaa lukea ne LUEMINUT-tiedoston avulla.</p>
       <p class="small">Edellinen vienti: <b>${S.meta?.viimeVienti ? fiDate(S.meta.viimeVienti.slice(0, 10)) : "ei vielä"}</b></p>
+      ${autoBackupDate() ? `<p class="small" id="autokopio">Automaattinen varmuuskopio: <b>${fiDate(autoBackupDate())}</b>. Omaa vientiä ei tarvita, kun tämä on ajan tasalla.</p>` : ""}
       <button class="primary block" id="exp">Vie kaikki (CSV + LUEMINUT)</button>
       <button class="block" id="expjson">Vie täysi varmuuskopio (JSON)</button></div>
     ${uploadCard()}

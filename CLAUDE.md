@@ -40,6 +40,7 @@ Uudet kentät lisätään olemassa oleviin dokumentteihin; rakennetta ei muuteta
 - Lähetys omalle palvelimelle (v0.8.0, `docs/speksit/v0.8.0.md`): sama data kuin JSON-varmuuskopiossa (`backupData`). Palvelin lukee muotoa `treeni-varmuuskopio-1`, joten kenttiä ei poisteta eikä nimetä uudelleen. Osoite ja avain vain laitteen `localStorage`ssa käyttäjäkohtaisesti (toisen käyttäjän dataa ei lähetetä), ei koskaan repoon. Lähetys ei saa estää kirjaamista.
 - Terveys-osio (v0.9.0): nappi Keho-välilehdellä, näkyy vain käyttäjälle, jolla on `terveys/yhteenveto`. Eri laitteiden arvoja ei keskiarvoisteta yhteen. Viitearvot näytetään laboratorion raportin mukaan, ei omia tulkintoja. Terveystietoja tai raportteja ei koskaan repoon.
 - Huomiot ja tagit (v0.10.0, `docs/speksit/v0.10.0.md`): oranssi tagi vain, kun mittarilla on lähteistetty yleinen raja tai labran viitearvo. Ero omaan tavalliseen tasoon on sininen tagi. HRV:lle ei ole yleistä viitearvoa. Jokaisella mittarilla on selitys ja lähde (`TERV_INFO`, `LAB_INFO`). Uudelle rajalle tarvitaan lähde.
+- Varmuuskopiomuistutus (v0.11.0): jos `terveys/yhteenveto` sisältää kentän `varmuuskopio: {drive, treenit}` (viimeisin onnistunut Drive-kopio ja treenien haku), muistutus näkyy vain, kun jompikumpi puuttuu tai vanhempi on yli 7 päivää vanha. Muuten muistutetaan omasta viennistä 14 päivän välein.
 - Ei salin nimeä, ei lämmittelymerkintöjä.
 
 ## iPhone-erityispiirteet (älä riko)
@@ -68,6 +69,7 @@ iOS 26 -henkinen: tumma ensisijainen teema, 4 pintatasoa (`--s1..--s3`) sävyero
 - v0.8.0: automaattinen varmuuskopion lähetys omalle palvelimelle.
 - v0.9.0: Terveys-osio (uni, palautuminen, liikunta, laboratoriotulokset).
 - v0.10.0: Terveys-osion huomiot, viitearvotagit ja i-painikkeen lisätiedot.
+- v0.11.0: kaavion ajanjaksot 1 vk–kaikki ja muistutus automaattisen varmuuskopion mukaan.
 
 ## Ideoita, ei päätetty
 RIR/RPE per sarja, levylaskin, fiilismerkintä (uni/energia 1–5), jaksoyhteenveto, CSV-tuonti, .xlsx-vienti, liikekohtaiset kehityskäyrät. Kysy Otolta ennen toteutusta.
