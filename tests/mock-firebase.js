@@ -2,7 +2,7 @@
 const store = new Map(); const listeners = [];
 const key = p => p.join("/");
 export const initializeApp = () => ({});
-let authCb = null; const user = { uid: "test-uid", email: "otto@test" };
+let authCb = null; const user = { get uid() { return window.__uid || "test-uid"; }, email: "otto@test" };
 export const getAuth = () => ({});
 export const onAuthStateChanged = (a, cb) => { authCb = cb; setTimeout(() => cb(window.__loggedIn ? user : null), 0); };
 export const signInWithEmailAndPassword = async () => { window.__loggedIn = true; authCb(user); };

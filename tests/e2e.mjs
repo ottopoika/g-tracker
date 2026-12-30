@@ -194,8 +194,17 @@ try {
     check("lähetys: vahvistamatonta dataa ei lähetetä", vast.saadut.length === ennen);
     await pg.click("[data-tab=vienti]"); await W(200);
     check("lähetys: asetus säilyy", await pg.locator("#lnyt").count() === 1);
+    // v0.8.1: toinen käyttäjä samalla laitteella → asetus ei koske häntä, eikä hänen dataansa lähetetä
+    await pg.click("#logout"); await W(200);
+    await pg.evaluate(() => { window.__uid = "toinen-uid"; window.__fromCache = false; });
+    await pg.fill("input[name=e]", "toinen@example.com"); await pg.fill("input[name=p]", "x"); await pg.click("button[type=submit]"); await W(300);
+    await pg.click("[data-tab=vienti]"); await W(150); await pg.setInputFiles("#imp", path.join(here, "fixture.json")); await W(2600);
+    check("lähetys: toisen käyttäjän dataa ei lähetetä", vast.saadut.length === ennen && await pg.locator("#lota").count() === 1);
+    await pg.click("#logout"); await W(200); await pg.evaluate(() => { window.__uid = "test-uid"; window.__fromCache = true; });
+    await pg.fill("input[name=e]", "testi@example.com"); await pg.fill("input[name=p]", "x"); await pg.click("button[type=submit]"); await W(300);
+    await pg.click("[data-tab=vienti]"); await W(150);
     await pg.click("#lpois"); await W(150);
-    check("lähetys: poisto poistaa avaimen", await pg.evaluate(() => localStorage.getItem("lahetys")) === null && await pg.locator("#lota").count() === 1);
+    check("lähetys: poisto poistaa avaimen", await pg.evaluate(() => localStorage.getItem("lahetys:test-uid")) === null && await pg.locator("#lota").count() === 1);
     check("ei JavaScript-virheitä", errors.length === 0, errors.join(" | "));
     await ctx.close();
   }

@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.8.0";
+const VERSION = "0.8.1";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -144,7 +144,7 @@ const setsText = sets => sets.map(s => (s.paino_kg != null ? fmtKg(s.paino_kg) +
 // ---------- käynnistys ----------
 onAuthStateChanged(auth, user => {
   unsub.forEach(u => u()); unsub = [];
-  S.user = user; LAH.synk = {}; LAH.nahty = {}; clearTimeout(LAH.ajastin);
+  S.user = user; S.loaded = { ohjelmat: false, meta: false, kerrat: false }; LAH.synk = {}; LAH.nahty = {}; clearTimeout(LAH.ajastin);
   if (!user) { $tabs.hidden = true; renderLogin(); return; }
   $tabs.hidden = false;
   const onErr = e => { console.error(e); toast("Tietokantavirhe: " + e.code, 5000); };
@@ -184,8 +184,10 @@ $tabs.addEventListener("click", e => { const b = e.target.closest("button[data-t
 const LAH = { synk: {}, nahty: {}, ajastin: null, kaynnissa: false, uudelleen: false, viive: 2000, aikaraja: 30000 };
 const LAH_KOKOELMAT = ["treenikerrat", "kehonpaino", "mittaukset", "kaynnit"];
 const LAH_VALI_MS = 12 * 36e5; // muuttumatonkin data lähetetään, jotta palvelin tietää yhteyden toimivan
-const uploadCfg = () => { try { return JSON.parse(localStorage.getItem("lahetys")) || {}; } catch { return {}; } };
-const setUploadCfg = patch => { try { localStorage.setItem("lahetys", JSON.stringify({ ...uploadCfg(), ...patch })); } catch (e) { console.error(e); } showUpload(); };
+// Asetus on käyttäjäkohtainen (v0.8.1): samalla laitteella kirjautuneen toisen käyttäjän dataa ei lähetetä.
+const uploadKey = () => "lahetys:" + S.user?.uid;
+const uploadCfg = () => { try { return JSON.parse(localStorage.getItem(uploadKey())) || {}; } catch { return {}; } };
+const setUploadCfg = patch => { try { localStorage.setItem(uploadKey(), JSON.stringify({ ...uploadCfg(), ...patch })); } catch (e) { console.error(e); } showUpload(); };
 const backupData = () => ({ muoto: "treeni-varmuuskopio-1", viety: nowISO(), ohjelmat: Object.values(S.ohjelmat), meta: S.meta, treenikerrat: S.kerrat, kehonpaino: S.paino, kaynnit: S.kaynnit, mittaukset: S.mittaukset });
 const uploadReady = () => !!S.user && S.loaded.ohjelmat && S.loaded.meta && LAH_KOKOELMAT.every(n => LAH.synk[n]);
 // Tiiviste (cyrb53) kertoo, onko data muuttunut edellisestä lähetyksestä.
@@ -223,7 +225,7 @@ async function upload(manual) {
   } catch { tulos = { virhe: "yhteys" }; }
   clearTimeout(raja); LAH.kaynnissa = false;
   const nyt = uploadCfg();
-  if (nyt.avain === c.avain && nyt.osoite === c.osoite) setUploadCfg(tulos); else showUpload(); // asetukset vaihtuivat lähetyksen aikana
+  if (nyt.avain && nyt.avain === c.avain && nyt.osoite === c.osoite) setUploadCfg(tulos); else showUpload(); // asetukset vaihtuivat lähetyksen aikana
   if (manual) toast(tulos.virhe ? "Lähetys ei onnistunut" : "Lähetetty palvelimelle");
   if (LAH.uudelleen) { LAH.uudelleen = false; scheduleUpload(); }
 }
@@ -244,7 +246,7 @@ function uploadCard() {
       <p class="small" id="lstat">${uploadStatus()}</p>
       <button class="block" id="lnyt">Lähetä nyt</button>
       <button class="ghost" id="lpois">Poista käytöstä</button>` : `
-      <p class="muted small">Lähettää täyden varmuuskopion omalle palvelimellesi aina, kun data muuttuu. Osoite ja avain tallentuvat vain tähän laitteeseen.</p>
+      <p class="muted small">Lähettää täyden varmuuskopion omalle palvelimellesi aina, kun data muuttuu. Osoite ja avain tallentuvat vain tähän laitteeseen ja koskevat vain omaa tunnustasi.</p>
       <div><label for="losoite">Palvelimen osoite</label><input id="losoite" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://…" value="${esc(S.lform?.osoite)}"></div>
       <div><label for="lavain">Avain</label><input id="lavain" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" value="${esc(S.lform?.avain)}"></div>
       <button class="primary block" id="lota">Ota käyttöön</button>`}</div>`;
@@ -259,7 +261,7 @@ function bindUpload() {
     S.lform = null; S._typing = false; setUploadCfg({ osoite, avain, virhe: null, hylatty: null, tiiviste: null }); render(); upload(true);
   });
   on("lnyt", () => upload(true));
-  on("lpois", () => { if (!confirm("Poistetaanko lähetys käytöstä? Avain poistetaan tästä laitteesta.")) return; clearTimeout(LAH.ajastin); try { localStorage.removeItem("lahetys"); } catch (e) { console.error(e); } render(); });
+  on("lpois", () => { if (!confirm("Poistetaanko lähetys käytöstä? Avain poistetaan tästä laitteesta.")) return; clearTimeout(LAH.ajastin); try { localStorage.removeItem(uploadKey()); } catch (e) { console.error(e); } render(); });
 }
 addEventListener("online", () => scheduleUpload());
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") scheduleUpload(); });
