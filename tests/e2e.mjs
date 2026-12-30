@@ -88,6 +88,8 @@ try {
     check("viimeksi-tieto vanhasta historiasta", (await pg.locator(".ex .last").first().textContent()).includes("60×10"));
     // v0.6.0: kaikkien aikojen paras sarja (arvioitu maksimi: 70×8 > 60×10) ja uusi ennätys
     check("paras sarja näkyy", (await pg.locator(".ex .best").first().textContent()).includes("70×8"));
+    // v0.11.1: ei vertailukelpoinen sarja (95×9) ei ole paras sarja eikä estä uutta ennätystä
+    check("ei vertailukelpoinen sarja ohitetaan ennätyksissä", !(await pg.locator(".ex .best").first().textContent()).includes("95×9"));
     await pg.locator(".ex").first().locator(".set").nth(1).locator("[data-f=kg]").fill("72,5"); await pg.locator(".ex").first().locator(".set").nth(1).locator("[data-f=r]").fill("8"); await W(80);
     await pg.locator(".ex").first().locator(".set").nth(1).locator(".ok").click(); await W(150);
     check("uusi ennätys merkitään", (await pg.locator(".ex .best").first().textContent()).includes("72,5×8") && await pg.locator(".ex .best .pr").count() === 1);
@@ -126,6 +128,7 @@ try {
     await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(400);
     // historia
     await pg.click("[data-tab=historia]"); await W(250);
+    check("ei vertailukelpoinen näkyy historiassa", (await pg.locator("#hl .sets-line", { hasText: "95×9" }).first().textContent()).includes("ei vertailukelpoinen"));
     check("vanha osittain-treeni päivittyy tehdyksi (ohitettu liike)", await pg.locator("details.card", { hasText: "Ohitustesti" }).locator(".badge.tehty").count() === 1);
     check("historiassa oma treeni", (await pg.locator(".badge", { hasText: "Oma" }).count()) >= 1);
     // keho

@@ -20,6 +20,7 @@
    "sarjat": [
     {"liike": "Penkkipunnerrus", "sarja": 1, "tyyppi": "tyo", "tavoite": "3x10", "paino_kg": 60, "toistot": 10, "aika_s": null, "huomio": "", "kirjattu": "", "id": "X!B2#1", "lahde": "vanha_excel", "alkuperainen": "60x10, 70x8", "varmuus": "varma"},
     {"liike": "Penkkipunnerrus", "sarja": 2, "tyyppi": "tyo", "tavoite": "3x10", "paino_kg": 70, "toistot": 8, "aika_s": null, "huomio": "", "kirjattu": "", "id": "X!B2#2", "lahde": "vanha_excel", "alkuperainen": "60x10, 70x8", "varmuus": "varma"},
+    {"liike": "Penkkipunnerrus", "sarja": 3, "tyyppi": "tyo", "tavoite": "3x10", "paino_kg": 95, "toistot": 9, "aika_s": null, "huomio": "", "kirjattu": "", "id": "X!B2#3", "lahde": "vanha_excel", "alkuperainen": "60x10, 70x8", "varmuus": "varma", "eiVertailukelpoinen": true},
     {"liike": "Kyykky", "sarja": 1, "tyyppi": "tyo", "tavoite": "", "paino_kg": 90, "toistot": 10, "aika_s": null, "huomio": "", "kirjattu": "", "id": "X!B3#1", "lahde": "vanha_excel", "alkuperainen": "90x10", "varmuus": "varma"}]},
   {"id": "app-osittain-1", "tyyppi": "ohjelma", "ohjelma": "Testiohjelma", "ohjelmaId": null, "jakso": "Perusvoima", "viikko": 1, "treeni": "Ohitustesti", "tila": "osittain", "pvm": "2025-06-01", "alku": "", "loppu": "", "huomio": "", "lahde": "sovellus",
    "liikkeet": [{"nimi": "Kyykky", "suunniteltu": "Kyykky", "tavoite": "2x10", "sarjoja": 2, "ohitettu": false}, {"nimi": "Kulmasoutu", "suunniteltu": "Kulmasoutu", "tavoite": "2x10", "sarjoja": 2, "ohitettu": true}],

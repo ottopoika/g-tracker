@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.11.0";
+const VERSION = "0.11.1";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -73,12 +73,13 @@ function lastSetsFor(liike, excludeId) {
 const setScore = s => { const w = s.paino_kg, r = s.toistot || 0;
   return w > 0 ? [2, w * (1 + r / 30)] : (w == null || w === 0) ? [1, r] : [0, w * 1000 + r]; };
 const betterSet = (a, b) => { const x = setScore(a), y = setScore(b); return x[0] !== y[0] ? x[0] > y[0] : x[1] > y[1]; };
+// Sarja, jossa on eiVertailukelpoinen: true (esim. eri teline), säilyy historiassa mutta ei kelpaa ennätykseksi (v0.11.1).
 function bestSetFor(liike, excludeId) {
   let best = null;
   for (const k of S.kerrat) {
     if (k.id === excludeId) continue;
     for (const s of k.sarjat || []) {
-      if (s.liike !== liike || s.tyyppi === "merkinta" || (s.toistot == null && s.paino_kg == null)) continue;
+      if (s.liike !== liike || s.tyyppi === "merkinta" || s.eiVertailukelpoinen || (s.toistot == null && s.paino_kg == null)) continue;
       if (!best || betterSet(s, best.s)) best = { s, k };
     }
   }
@@ -108,7 +109,7 @@ function sessionSummary(k) {
   const min = k.alku && k.loppu ? Math.max(0, Math.round((Date.parse(k.loppu) - Date.parse(k.alku)) / 6e4)) : null;
   const names = [...new Set(sets.map(s => s.liike))];
   const prs = names.map(n => { const prev = bestSetFor(n, k.id); if (!prev) return null;
-    const top = sets.filter(s => s.liike === n).reduce((a, s) => !a || betterSet(s, a) ? s : a, null);
+    const top = sets.filter(s => s.liike === n && !s.eiVertailukelpoinen).reduce((a, s) => !a || betterSet(s, a) ? s : a, null);
     return top && betterSet(top, prev.s) ? { liike: n, s: top, was: prev.s } : null; }).filter(Boolean);
   return { sets: sets.length, reps, vol, min, exercises: names.length, prs };
 }
@@ -741,7 +742,7 @@ function renderHistory() {
     const when = k.pvm ? fiDate(k.pvm) : `Viikko ${k.viikko || "?"}`;
     return `<details class="card"><summary><div class="row space" style="flex:1;align-items:flex-start"><div><b>${when}</b> · ${esc(k.treeni || "")}<div class="muted" style="font-size:14px">${esc(k.ohjelma || "")}</div></div>
       ${k.lahde !== "sovellus" ? `<span class="badge vanha">Vanha</span>` : k.tyyppi === "oma" ? `<span class="badge ${k.tila}">Oma</span>` : statusBadge(k, false)}</div></summary>
-      ${Object.entries(byEx).map(([n, ss]) => `<div class="sets-line"><b>${esc(n)}</b>: ${esc(setsText(ss.filter(s => s.tyyppi !== "merkinta")))}${ss.filter(s => s.huomio).map(s => ` <span class="muted small">(${esc(s.huomio)})</span>`).slice(0, 2).join("")}</div>`).join("") || `<p class="muted small">Ei sarjoja</p>`}
+      ${Object.entries(byEx).map(([n, ss]) => `<div class="sets-line"><b>${esc(n)}</b>: ${esc(setsText(ss.filter(s => s.tyyppi !== "merkinta")))}${ss.filter(s => s.huomio).map(s => ` <span class="muted small">(${esc(s.huomio)})</span>`).slice(0, 2).join("")}${ss.some(s => s.eiVertailukelpoinen) ? ` <span class="muted small">(ei vertailukelpoinen)</span>` : ""}</div>`).join("") || `<p class="muted small">Ei sarjoja</p>`}
       ${k.huomio ? `<p class="muted small">${esc(k.huomio)}</p>` : ""}
       ${k.lahde === "sovellus" ? `<button class="ghost small" data-edit="${k.id}">Muokkaa</button>` : ""}</details>`;
   };
@@ -1313,7 +1314,7 @@ function labView() {
 }
 
 // ----- Data: vienti ja tuonti -----
-const CSV_COLS = ["pvm", "ohjelma", "jakso", "viikko", "treeni", "liike", "sarja", "tyyppi", "tavoite", "paino_kg", "toistot", "aika_s", "huomio", "kirjattu", "id", "lahde", "alkuperainen", "varmuus", "perusliike", "valine", "treeni_alku", "treeni_loppu", "jalkikirjaus"];
+const CSV_COLS = ["pvm", "ohjelma", "jakso", "viikko", "treeni", "liike", "sarja", "tyyppi", "tavoite", "paino_kg", "toistot", "aika_s", "huomio", "kirjattu", "id", "lahde", "alkuperainen", "varmuus", "perusliike", "valine", "treeni_alku", "treeni_loppu", "jalkikirjaus", "ei_vertailukelpoinen"];
 const csvCell = v => { if (v == null) return ""; const s = String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const toCSV = (cols, rows) => "﻿" + [cols.join(","), ...rows.map(r => cols.map(c => csvCell(r[c])).join(","))].join("\r\n") + "\r\n";
 function flatRows() {
@@ -1325,7 +1326,7 @@ function flatRows() {
       tavoite: s.tavoite, paino_kg: s.paino_kg, toistot: s.toistot, aika_s: s.aika_s, huomio: [s.huomio, l?.huomio].filter(Boolean).join("; "),
       kirjattu: s.kirjattu || "", id: s.id, lahde: k.lahde === "sovellus" ? "sovellus" : (s.lahde || k.lahde), alkuperainen: s.alkuperainen || "", varmuus: s.varmuus || "varma",
       perusliike: s.perusliike ?? splitEquip(s.liike).perusliike, valine: s.valine ?? splitEquip(s.liike).valine,
-      treeni_alku: k.alku || "", treeni_loppu: k.loppu || "", jalkikirjaus: k.lahde === "sovellus" ? (s.jalkikirjaus ? 1 : 0) : "" });
+      treeni_alku: k.alku || "", treeni_loppu: k.loppu || "", jalkikirjaus: k.lahde === "sovellus" ? (s.jalkikirjaus ? 1 : 0) : "", ei_vertailukelpoinen: s.eiVertailukelpoinen ? 1 : "" });
   }
   return out;
 }
@@ -1363,6 +1364,7 @@ sarjat.csv-sarakkeet:
 - perusliike, valine (v0.2.0 alkaen): liikkeen nimestä johdettu perusliike ja väline (tanko, kp, laite, smith, talja, jalkaprässi, scott-penkki; tyhjä = ei mainittu tai kehonpaino). Painot eivät ole vertailukelpoisia eri välineiden välillä (kp = paino per käsi).
 - treeni_alku, treeni_loppu: treenikerran alku- ja loppuhetki (tyhjä vanhoissa).
 - jalkikirjaus: 1 = sarja kuitattiin jälkikäteen (alle 15 s edellisestä kuittauksesta tai valmiin treenin muokkauksena), 0 = kirjattu reaaliajassa, tyhjä = vanha data.
+- ei_vertailukelpoinen (v0.11.1 alkaen): 1 = sarja ei ole vertailukelpoinen saman liikkeen muihin sarjoihin (esim. eri teline tai laite). Jätä pois ennätyksistä ja kehityskäyristä.
 
 treenikerrat.csv: tyyppi = ohjelma (ohjelman mukainen) tai oma (vapaa treeni, ei siirrä ohjelman etenemistä; ohjelma = "Oma", jakso ja viikko tyhjät). pohja_id = treeni, jota käytettiin oman treenin pohjana.
 Terveys-osion tiedot (uni, palautuminen, liikunta, laboratoriotulokset) eivät ole tässä viennissä. Niiden alkuperäinen tallennuspaikka on Oton oma terveystietokanta.
