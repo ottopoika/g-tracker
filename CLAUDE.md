@@ -36,6 +36,7 @@ Uudet kentät lisätään olemassa oleviin dokumentteihin; rakennetta ei muuteta
 - Jälkikirjaus-lippu: sarja kuitattu < 15 s edellisestä tai valmiin treenin muokkauksena. Ei näytetä käyttäjälle.
 - Palautusajastin ei ohjaa: ohitettava, ei estä kirjaamista.
 - Kehonkoostumus: eri laitteet mittaavat eri suureita. Tanitan `lihasmassa` ≠ InBody/Puhtin `luurankolihas`; `viskeraali_taso` ≠ `viskeraali_ala`. Vertailukelpoisiksi laitteiden välillä merkitään vain `ver: 1` -mittarit (paino, BMI, suositeltu paino); muut piirretään katkoviivalla laitteen vaihtuessa.
+- Lähetys omalle palvelimelle (v0.8.0, `docs/speksit/v0.8.0.md`): sama data kuin JSON-varmuuskopiossa (`backupData`). Palvelin lukee muotoa `treeni-varmuuskopio-1`, joten kenttiä ei poisteta eikä nimetä uudelleen. Osoite ja avain vain laitteen `localStorage`ssa, ei koskaan repoon. Lähetys ei saa estää kirjaamista.
 - Ei salin nimeä, ei lämmittelymerkintöjä.
 
 ## iPhone-erityispiirteet (älä riko)
@@ -61,5 +62,7 @@ iOS 26 -henkinen: tumma ensisijainen teema, 4 pintatasoa (`--s1..--s3`) sävyero
 ## Toteutettu ideoista
 - v0.6.0: kaikkien aikojen paras sarja + "Uusi ennätys" -merkintä treeninäkymässä (arvioitu maksimi, Epley).
 
+- v0.8.0: automaattinen varmuuskopion lähetys omalle palvelimelle.
+
 ## Ideoita, ei päätetty
-RIR/RPE per sarja, levylaskin, fiilismerkintä (uni/energia 1–5), jaksoyhteenveto, CSV-tuonti, .xlsx-vienti, automaattinen viikkovarmuuskopio, liikekohtaiset kehityskäyrät. Kysy Otolta ennen toteutusta.
+RIR/RPE per sarja, levylaskin, fiilismerkintä (uni/energia 1–5), jaksoyhteenveto, CSV-tuonti, .xlsx-vienti, liikekohtaiset kehityskäyrät. Kysy Otolta ennen toteutusta.

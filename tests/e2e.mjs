@@ -22,6 +22,18 @@ const server = http.createServer((req, res) => {
 }).listen(0);
 const url = `http://127.0.0.1:${server.address().port}/index.html`;
 
+// Oman palvelimen korvike (v0.8.0): eri alkuperä kuin sovelluksella, joten myös CORS-esikysely testataan. Avain on keksitty.
+const vast = { tila: 202, saadut: [], esikyselyt: 0 };
+const palvelin = http.createServer((req, res) => {
+  res.setHeader("Access-Control-Allow-Origin", "*");
+  if (req.method === "OPTIONS") { vast.esikyselyt++; res.writeHead(204, { "Access-Control-Allow-Methods": "POST", "Access-Control-Allow-Headers": "Authorization, Content-Type" }); return res.end(); }
+  let b = ""; req.on("data", d => b += d); req.on("end", () => {
+    const koodi = req.headers.authorization === "Bearer testiavain" ? vast.tila : 401;
+    vast.saadut.push({ polku: req.url, koodi, data: JSON.parse(b) }); res.writeHead(koodi, { "content-type": "application/json" }); res.end("{}"); });
+}).listen(0, "127.0.0.1");
+await new Promise(r => palvelin.once("listening", r));
+const palvelinUrl = `http://127.0.0.1:${palvelin.address().port}`;
+
 let failed = 0;
 const check = (name, ok, detail = "") => { console.log(`${ok ? "OK  " : "FAIL"} ${name}${detail ? " – " + detail : ""}`); if (!ok) failed++; };
 
@@ -135,9 +147,58 @@ try {
       const head = csv.replace(/^﻿/, "").split(/\r\n/)[0];
       check("CSV: sarakkeiden alku ennallaan", head.startsWith("pvm,ohjelma,jakso,viikko,treeni,liike,sarja,tyyppi,tavoite,paino_kg,toistot,aika_s,huomio,kirjattu,id,lahde,alkuperainen,varmuus"), head);
     }
+    // v0.8.0: automaattinen lähetys omalle palvelimelle
+    Object.assign(vast, { tila: 202, saadut: [], esikyselyt: 0 });
+    const lstat = () => pg.locator("#lstat").textContent();
+    const painoLisays = async kg => { await pg.click("[data-tab=paino]"); await W(200); await pg.fill("#wkg", kg); await pg.click("#wadd"); await W(200); };
+    check("lähetys: pois päältä oletuksena", await pg.locator("#lota").count() === 1);
+    await pg.fill("#losoite", "http://esimerkki.fi"); await pg.fill("#lavain", "testiavain"); await pg.click("#lota"); await W(200);
+    check("lähetys: salaamaton osoite ei kelpaa", await pg.locator("#lota").count() === 1 && await pg.locator("#lavain").inputValue() === "testiavain");
+    await pg.fill("#losoite", palvelinUrl); await pg.fill("#lavain", "vaara"); await pg.click("#lota"); await W(500);
+    check("lähetys: väärä avain kerrotaan", (await lstat()).includes("ei hyväksynyt avainta") && vast.saadut.at(-1)?.koodi === 401);
+    await painoLisays("99,1"); await W(2300);
+    check("lähetys: väärällä avaimella ei yritetä uudelleen", vast.saadut.length === 1);
+    await pg.click("[data-tab=vienti]"); await W(150); await pg.click("#lpois"); await W(150);
+    await pg.fill("#losoite", palvelinUrl); await pg.fill("#lavain", "testiavain"); await pg.click("#lota"); await W(500);
+    const eka = vast.saadut.at(-1);
+    check("lähetys: koko varmuuskopio perille", eka.koodi === 202 && eka.polku === "/api/v1/import/gymtracker" && vast.esikyselyt > 0
+      && eka.data.muoto === "treeni-varmuuskopio-1" && !!eka.data.viety && ["ohjelmat", "treenikerrat", "kehonpaino", "kaynnit", "mittaukset"].every(k => eka.data[k].length > 0) && eka.data.kehonpaino.some(p => p.paino_kg === 99.1));
+    check("lähetys: avain ei ole mukana datassa", !JSON.stringify(eka.data).includes("testiavain"));
+    check("lähetys: aika näkyy", /klo \d\d\.\d\d/.test(await lstat()));
+    await W(2300); await pg.evaluate(() => dispatchEvent(new Event("online"))); await W(2300);
+    check("lähetys: muuttumatonta dataa ei lähetetä heti uudelleen", vast.saadut.at(-1) === eka);
+    await painoLisays("98,7"); await W(2300);
+    check("lähetys: uusi paino lähtee itsestään", vast.saadut.at(-1).data.kehonpaino.some(p => p.paino_kg === 98.7));
+    // kesken oleva treeni lähtee vasta valmiina
+    let ennen = vast.saadut.length;
+    await pg.click("[data-tab=tanaan]"); await W(200); await pg.click("#custom"); await W(200); await pg.click("#cempty"); await W(200);
+    await pg.click("#addex"); await W(150); await pg.fill("#exq", "kyykky"); await W(150); await pg.locator("#exres [data-n]").first().click(); await W(200);
+    await pg.locator(".ex .set [data-f=r]").first().fill("5"); await pg.locator(".ex .set .ok").first().click(); await W(2400);
+    check("lähetys: kesken olevaa treeniä ei lähetetä", vast.saadut.length === ennen);
+    await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(2400);
+    check("lähetys: valmis treeni lähtee itsestään", vast.saadut.length === ennen + 1 && vast.saadut.at(-1).data.treenikerrat.length === eka.data.treenikerrat.length + 1);
+    // katkos: kirjaaminen toimii, ja data lähtee yhteyden palattua
+    vast.tila = 503; await painoLisays("98,5"); await W(2300);
+    await pg.click("[data-tab=vienti]"); await W(150);
+    check("lähetys: katkos kerrotaan", (await lstat()).includes("ei saatu yhteyttä"));
+    vast.tila = 202; await pg.evaluate(() => dispatchEvent(new Event("online"))); await W(2400);
+    check("lähetys: yritetään uudelleen katkoksen jälkeen", vast.saadut.at(-1).koodi === 202 && !(await lstat()).includes("yhteyttä"));
+    // palvelin hylkää: samaa dataa ei tarjota automaattisesti uudelleen
+    vast.tila = 409; await pg.click("#lnyt"); await W(500); ennen = vast.saadut.length;
+    await pg.evaluate(() => dispatchEvent(new Event("online"))); await W(2400);
+    check("lähetys: hylätty data kerrotaan eikä yritetä uudelleen", (await lstat()).includes("ei ottanut dataa vastaan") && vast.saadut.length === ennen);
+    vast.tila = 202;
+    // avain säilyy uudelleenkäynnistyksessä, ja vajaata (vain välimuistista luettua, tässä tyhjää) dataa ei lähetetä
+    await pg.addInitScript(() => { window.__loggedIn = true; window.__fromCache = true; });
+    await pg.goto(url); await W(3300);
+    check("lähetys: vahvistamatonta dataa ei lähetetä", vast.saadut.length === ennen);
+    await pg.click("[data-tab=vienti]"); await W(200);
+    check("lähetys: asetus säilyy", await pg.locator("#lnyt").count() === 1);
+    await pg.click("#lpois"); await W(150);
+    check("lähetys: poisto poistaa avaimen", await pg.evaluate(() => localStorage.getItem("lahetys")) === null && await pg.locator("#lota").count() === 1);
     check("ei JavaScript-virheitä", errors.length === 0, errors.join(" | "));
     await ctx.close();
   }
-} finally { await browser.close(); server.close(); }
+} finally { await browser.close(); server.close(); palvelin.close(); }
 console.log(failed ? `\n${failed} testiä epäonnistui` : "\nKaikki testit läpi");
 process.exit(failed ? 1 : 0);

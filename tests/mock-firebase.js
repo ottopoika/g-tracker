@@ -19,7 +19,7 @@ export const onSnapshot = (ref, a, b) => {
   const l = { fire() {
     if (ref.type === "doc") { const k = key(ref.path); cb({ exists: () => store.has(k), data: () => structuredClone(store.get(k)) }); }
     else { const pre = key(ref.path) + "/"; const docs = [...store.entries()].filter(([k]) => k.startsWith(pre) && !k.slice(pre.length).includes("/")).map(([k, v]) => ({ id: k.slice(pre.length), data: () => structuredClone(v) }));
-      cb({ docs, forEach: f => docs.forEach(f), metadata: { hasPendingWrites: false } }); } } };
+      cb({ docs, forEach: f => docs.forEach(f), docChanges: () => docs, metadata: { hasPendingWrites: false, fromCache: !!window.__fromCache } }); } } };
   listeners.push(l); setTimeout(() => l.fire(), 0); return () => {};
 };
 window.__store = store;

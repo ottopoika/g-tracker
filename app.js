@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.7.1";
+const VERSION = "0.8.0";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -144,23 +144,32 @@ const setsText = sets => sets.map(s => (s.paino_kg != null ? fmtKg(s.paino_kg) +
 // ---------- käynnistys ----------
 onAuthStateChanged(auth, user => {
   unsub.forEach(u => u()); unsub = [];
-  S.user = user;
+  S.user = user; LAH.synk = {}; LAH.nahty = {}; clearTimeout(LAH.ajastin);
   if (!user) { $tabs.hidden = true; renderLogin(); return; }
   $tabs.hidden = false;
   const onErr = e => { console.error(e); toast("Tietokantavirhe: " + e.code, 5000); };
   unsub.push(onSnapshot(userCol("ohjelmat"), snap => { S.ohjelmat = {}; snap.forEach(d => S.ohjelmat[d.id] = d.data()); S.loaded.ohjelmat = true; render(); }, onErr));
   unsub.push(onSnapshot(userDoc("meta", "tila"), snap => { S.meta = snap.exists() ? snap.data() : {}; S.loaded.meta = true; render(); }, onErr));
   unsub.push(onSnapshot(userCol("treenikerrat"), { includeMetadataChanges: true }, snap => {
+    freshData("treenikerrat", snap);
     S.kerrat = snap.docs.map(d => ({ id: d.id, ...d.data() }));
     S.pending = snap.metadata.hasPendingWrites; S.loaded.kerrat = true;
     // v0.7.0: ohitettu liike lasketaan tehdyksi → aiemmin "osittain" merkityt voivat olla nyt "tehty"
     S.kerrat.forEach(k => { if (k.lahde === "sovellus" && k.tyyppi !== "oma" && k.tila === "osittain" && sessionResult(k).tila === "tehty") { k.tila = "tehty"; persist(k); } });
     updateSync(); render();
   }, onErr));
-  unsub.push(onSnapshot(userCol("kehonpaino"), snap => { S.paino = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.pvm.localeCompare(a.pvm)); render(); }, onErr));
-  unsub.push(onSnapshot(userCol("mittaukset"), snap => { S.mittaukset = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, onErr));
-  unsub.push(onSnapshot(userCol("kaynnit"), snap => { S.kaynnit = snap.docs.map(d => ({ id: d.id, ...d.data() })); }, onErr));
+  unsub.push(onSnapshot(userCol("kehonpaino"), { includeMetadataChanges: true }, snap => { if (!freshData("kehonpaino", snap)) return; S.paino = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.pvm.localeCompare(a.pvm)); render(); }, onErr));
+  unsub.push(onSnapshot(userCol("mittaukset"), { includeMetadataChanges: true }, snap => { if (!freshData("mittaukset", snap)) return; S.mittaukset = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, onErr));
+  unsub.push(onSnapshot(userCol("kaynnit"), { includeMetadataChanges: true }, snap => { if (!freshData("kaynnit", snap)) return; S.kaynnit = snap.docs.map(d => ({ id: d.id, ...d.data() })); }, onErr));
 });
+// Pelkkä metatiedon muutos (välimuisti → palvelimen vahvistama) ei piirrä näkymää uudelleen. Palauttaa true, kun sisältö muuttui.
+function freshData(name, snap) {
+  if (!snap.metadata.fromCache) LAH.synk[name] = true;
+  const changed = !LAH.nahty[name] || snap.docChanges().length > 0;
+  LAH.nahty[name] = true;
+  scheduleUpload();
+  return changed;
+}
 function updateSync() {
   if (!navigator.onLine) { $sync.textContent = "Ei yhteyttä · tallennetaan puhelimeen"; $sync.className = "sync off"; }
   else if (S.pending) { $sync.textContent = "Siirretään pilveen…"; $sync.className = "sync pending"; }
@@ -168,6 +177,92 @@ function updateSync() {
 }
 addEventListener("online", updateSync); addEventListener("offline", updateSync);
 $tabs.addEventListener("click", e => { const b = e.target.closest("button[data-tab]"); if (!b) return; S.tab = b.dataset.tab; S.editId = null; if (S.mode === "mittaus") { S.mode = null; S.mform = null; } render(); scrollTo(0, 0); });
+
+// ---------- automaattinen lähetys omalle palvelimelle (v0.8.0) ----------
+// Sama sisältö kuin JSON-varmuuskopiossa. Osoite ja avain ovat vain tämän laitteen localStoragessa: ei repossa, Firestoressa eikä viennissä.
+// Lähetys ei koskaan estä kirjaamista. Epäonnistunut yritetään uudelleen, kun sovellus avataan, yhteys palaa tai data muuttuu.
+const LAH = { synk: {}, nahty: {}, ajastin: null, kaynnissa: false, uudelleen: false, viive: 2000, aikaraja: 30000 };
+const LAH_KOKOELMAT = ["treenikerrat", "kehonpaino", "mittaukset", "kaynnit"];
+const LAH_VALI_MS = 12 * 36e5; // muuttumatonkin data lähetetään, jotta palvelin tietää yhteyden toimivan
+const uploadCfg = () => { try { return JSON.parse(localStorage.getItem("lahetys")) || {}; } catch { return {}; } };
+const setUploadCfg = patch => { try { localStorage.setItem("lahetys", JSON.stringify({ ...uploadCfg(), ...patch })); } catch (e) { console.error(e); } showUpload(); };
+const backupData = () => ({ muoto: "treeni-varmuuskopio-1", viety: nowISO(), ohjelmat: Object.values(S.ohjelmat), meta: S.meta, treenikerrat: S.kerrat, kehonpaino: S.paino, kaynnit: S.kaynnit, mittaukset: S.mittaukset });
+const uploadReady = () => !!S.user && S.loaded.ohjelmat && S.loaded.meta && LAH_KOKOELMAT.every(n => LAH.synk[n]);
+// Tiiviste (cyrb53) kertoo, onko data muuttunut edellisestä lähetyksestä.
+function digest(str) {
+  let a = 0xdeadbeef, b = 0x41c6ce57;
+  for (let i = 0; i < str.length; i++) { const c = str.charCodeAt(i); a = Math.imul(a ^ c, 2654435761); b = Math.imul(b ^ c, 1597334677); }
+  a = Math.imul(a ^ (a >>> 16), 2246822507) ^ Math.imul(b ^ (b >>> 13), 3266489909); b = Math.imul(b ^ (b >>> 16), 2246822507) ^ Math.imul(a ^ (a >>> 13), 3266489909);
+  return (4294967296 * (2097151 & b) + (a >>> 0)).toString(36);
+}
+function uploadUrl(text) {
+  let u; try { u = new URL(/^[a-z]+:\/\//i.test(text) ? text : "https://" + text); } catch { return null; }
+  if (u.protocol !== "https:" && u.hostname !== "127.0.0.1") return null; // avainta ei lähetetä salaamattomana
+  return u.pathname === "/" ? u.origin + "/api/v1/import/gymtracker" : u.origin + u.pathname;
+}
+function scheduleUpload(ms = LAH.viive) { clearTimeout(LAH.ajastin); if (uploadCfg().avain) LAH.ajastin = setTimeout(() => upload(false), ms); }
+async function upload(manual) {
+  const c = uploadCfg(); if (!c.osoite || !c.avain) return;
+  if (!uploadReady()) { if (manual) toast("Tietoja haetaan vielä pilvestä. Yritä hetken päästä uudelleen.", 4000); return; }
+  if (LAH.kaynnissa) { LAH.uudelleen = true; return; }
+  // Tämän päivän treeni kesken: odotetaan "Treeni valmis" -kuittausta, ettei koko dataa lähetetä joka sarjan jälkeen.
+  if (!manual && S.kerrat.some(k => k.tila === "kesken" && k.pvm === todayISO())) return;
+  const data = backupData(), tiiviste = digest(JSON.stringify({ ...data, viety: "" }));
+  if (!manual) {
+    if (c.virhe === "avain" || (c.virhe === "hylatty" && c.hylatty === tiiviste)) return;
+    if (c.tiiviste === tiiviste && !c.virhe && Date.now() - Date.parse(c.viimeksi) < LAH_VALI_MS) return;
+  }
+  LAH.kaynnissa = true; showUpload();
+  const ctrl = new AbortController(), raja = setTimeout(() => ctrl.abort(), LAH.aikaraja);
+  let tulos;
+  try {
+    const res = await fetch(c.osoite, { method: "POST", headers: { "Content-Type": "application/json", Authorization: "Bearer " + c.avain }, body: JSON.stringify(data), signal: ctrl.signal, credentials: "omit", cache: "no-store" });
+    tulos = res.ok ? { viimeksi: nowISO(), tiiviste, virhe: null, hylatty: null }
+      : res.status === 401 ? { virhe: "avain" }
+      : res.status >= 400 && res.status < 500 ? { virhe: "hylatty", hylatty: tiiviste, koodi: res.status } : { virhe: "yhteys" };
+  } catch { tulos = { virhe: "yhteys" }; }
+  clearTimeout(raja); LAH.kaynnissa = false;
+  const nyt = uploadCfg();
+  if (nyt.avain === c.avain && nyt.osoite === c.osoite) setUploadCfg(tulos); else showUpload(); // asetukset vaihtuivat lähetyksen aikana
+  if (manual) toast(tulos.virhe ? "Lähetys ei onnistunut" : "Lähetetty palvelimelle");
+  if (LAH.uudelleen) { LAH.uudelleen = false; scheduleUpload(); }
+}
+function uploadStatus() {
+  const c = uploadCfg();
+  const aika = c.viimeksi ? `${fiDate(c.viimeksi.slice(0, 10))} klo ${c.viimeksi.slice(11, 16).replace(":", ".")}` : "ei vielä";
+  const viesti = LAH.kaynnissa ? "Lähetetään…"
+    : c.virhe === "avain" ? "Palvelin ei hyväksynyt avainta. Tarkista avain."
+    : c.virhe === "hylatty" ? (c.koodi === 409 ? "Palvelin ei ottanut dataa vastaan, koska siellä on uudempaa tai selvästi enemmän dataa." : `Palvelin ei ottanut dataa vastaan (virhe ${c.koodi}).`)
+    : c.virhe === "yhteys" ? "Palvelimeen ei saatu yhteyttä. Tarkista, että Tailscale on päällä. Yritetään uudelleen automaattisesti." : "";
+  return `Edellinen lähetys: <b>${esc(aika)}</b>${viesti ? `<br><span class="${LAH.kaynnissa ? "muted" : "warn-text"}">${esc(viesti)}</span>` : ""}`;
+}
+function showUpload() { const el = document.getElementById("lstat"); if (el) el.innerHTML = uploadStatus(); }
+function uploadCard() {
+  const c = uploadCfg();
+  return `<div class="card stack" id="lcard"><h3>Lähetys omalle palvelimelle</h3>${c.avain ? `
+      <p class="muted small">Treenit, paino ja mittaukset lähtevät automaattisesti, kun treeni valmistuu tai kirjaat painon.</p>
+      <p class="small" id="lstat">${uploadStatus()}</p>
+      <button class="block" id="lnyt">Lähetä nyt</button>
+      <button class="ghost" id="lpois">Poista käytöstä</button>` : `
+      <p class="muted small">Lähettää täyden varmuuskopion omalle palvelimellesi aina, kun data muuttuu. Osoite ja avain tallentuvat vain tähän laitteeseen.</p>
+      <div><label for="losoite">Palvelimen osoite</label><input id="losoite" type="url" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" placeholder="https://…" value="${esc(S.lform?.osoite)}"></div>
+      <div><label for="lavain">Avain</label><input id="lavain" type="password" autocapitalize="off" autocorrect="off" spellcheck="false" autocomplete="off" value="${esc(S.lform?.avain)}"></div>
+      <button class="primary block" id="lota">Ota käyttöön</button>`}</div>`;
+}
+function bindUpload() {
+  const on = (id, fn) => { const el = document.getElementById(id); if (el) el.onclick = fn; };
+  ["osoite", "avain"].forEach(n => { const el = document.getElementById("l" + n); if (el) el.oninput = () => { S.lform = { ...S.lform, [n]: el.value }; }; }); // säilyy, kun näkymä piirretään uudelleen
+  on("lota", () => {
+    const osoite = uploadUrl((S.lform?.osoite || "").trim()), avain = (S.lform?.avain || "").trim();
+    if (!osoite) { toast("Tarkista osoite. Sen pitää alkaa https://", 4000); return; }
+    if (!/^[\x21-\x7e]+$/.test(avain)) { toast("Tarkista avain"); return; }
+    S.lform = null; S._typing = false; setUploadCfg({ osoite, avain, virhe: null, hylatty: null, tiiviste: null }); render(); upload(true);
+  });
+  on("lnyt", () => upload(true));
+  on("lpois", () => { if (!confirm("Poistetaanko lähetys käytöstä? Avain poistetaan tästä laitteesta.")) return; clearTimeout(LAH.ajastin); try { localStorage.removeItem("lahetys"); } catch (e) { console.error(e); } render(); });
+}
+addEventListener("online", () => scheduleUpload());
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") scheduleUpload(); });
 
 // ---------- latausnäyttö ----------
 // Poistetaan, kun ensimmäinen oikea näkymä (kirjautuminen tai sovellus) on piirretty. Lyhyt vähimmäisaika estää välähdyksen.
@@ -988,6 +1083,7 @@ function renderData() {
       <p class="small">Edellinen vienti: <b>${S.meta?.viimeVienti ? fiDate(S.meta.viimeVienti.slice(0, 10)) : "ei vielä"}</b></p>
       <button class="primary block" id="exp">Vie kaikki (CSV + LUEMINUT)</button>
       <button class="block" id="expjson">Vie täysi varmuuskopio (JSON)</button></div>
+    ${uploadCard()}
     <div class="card stack"><h3>Tuo</h3>
       <p class="muted small">Käyttöönottopaketti tai JSON-varmuuskopio. Olemassa olevat tiedot säilyvät, samat tunnisteet päivitetään.</p>
       <input type="file" id="imp" accept=".json,application/json"></div>
@@ -1005,7 +1101,8 @@ function renderData() {
     if (ok) { saveMeta({ viimeVienti: nowISO() }); toast("Vienti tehty"); }
   };
   document.getElementById("expjson").onclick = () => shareFiles([{ name: `treeni_varmuuskopio_${todayISO()}.json`, type: "application/json",
-    data: JSON.stringify({ muoto: "treeni-varmuuskopio-1", viety: nowISO(), ohjelmat: Object.values(S.ohjelmat), meta: S.meta, treenikerrat: S.kerrat, kehonpaino: S.paino, kaynnit: S.kaynnit, mittaukset: S.mittaukset }) }]);
+    data: JSON.stringify(backupData()) }]);
+  bindUpload();
   document.getElementById("imp").onchange = async e => {
     const file = e.target.files[0]; if (!file) return;
     try { const n = await importPackage(JSON.parse(await file.text())); toast(`Tuotu ${n} kohdetta`, 4000); }
