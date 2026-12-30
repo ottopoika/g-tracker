@@ -21,7 +21,7 @@ Henkilökohtainen salitreenien kirjaussovellus (PWA) Oton iPhonelle. Käyttökie
 
 ## Firestore-tietomalli (`users/{uid}/…`)
 - `ohjelmat/{id}`: ohjelma `{id, nimi, viikkoja, jaksot[{id, nimi, tyyppi, ohje, lepo_s, treenit[{id, nimi, liikkeet[{nimi, tavoite, sarjat[{toistot, tyyppi, kuorma?}]}]}], viikot[{viikko, treenit[treeniId]}]}]}`
-- `meta/tila`: `{ohjelmaId, aloitus, viikko, vaihdot[], viimeVienti, omatLiikkeet[], omatMittarit[{k,n,u}]}`
+- `meta/tila`: `{ohjelmaId, aloitus, viikko, vaihdot[], viimeVienti, omatLiikkeet[], omatMittarit[{k,n,u}], terveysProfiili?{syntymavuosi, taulukko: m|n}}`
 - `treenikerrat/{id}`: **yksi dokumentti per treenikerta sarjoineen** (säästää lukukertoja Sparkin ilmaiskiintiössä). `{tyyppi: ohjelma|oma, ohjelmaId, ohjelma, jakso, viikko, slot, treeniId, treeni, pohjaId, tila: kesken|tehty|osittain|valiin, pvm, alku, loppu, huomio, lahde: sovellus|vanha_excel|vanha_muistio, liikkeet[{nimi, suunniteltu, tavoite, sarjoja, toistot[], tyypit[], ohitettu, huomio, lisatty?}], sarjat[{liikeIndex, liike, perusliike, valine, sarja, tyyppi, tavoite, paino_kg, toistot, aika_s, kirjattu, jalkikirjaus, id, (alkuperainen, varmuus)}]}`
 - `kehonpaino/{id}`: `{pvm, paino_kg, huomio, lahde, kirjattu}`
 - `mittaukset/{id}`: kehonkoostumus `{pvm, aika?, laite, arvot{mittari: luku}, segmentit{oikea_kasi|vasen_kasi|keskivartalo|oikea_jalka|vasen_jalka: {rasvaprosentti, rasvamassa, rasvaton_massa, lihasmassa, suhde_pros}}, huomio, lahde}`
@@ -39,6 +39,7 @@ Uudet kentät lisätään olemassa oleviin dokumentteihin; rakennetta ei muuteta
 - Kehonkoostumus: eri laitteet mittaavat eri suureita. Tanitan `lihasmassa` ≠ InBody/Puhtin `luurankolihas`; `viskeraali_taso` ≠ `viskeraali_ala`. Vertailukelpoisiksi laitteiden välillä merkitään vain `ver: 1` -mittarit (paino, BMI, suositeltu paino); muut piirretään katkoviivalla laitteen vaihtuessa.
 - Lähetys omalle palvelimelle (v0.8.0, `docs/speksit/v0.8.0.md`): sama data kuin JSON-varmuuskopiossa (`backupData`). Palvelin lukee muotoa `treeni-varmuuskopio-1`, joten kenttiä ei poisteta eikä nimetä uudelleen. Osoite ja avain vain laitteen `localStorage`ssa käyttäjäkohtaisesti (toisen käyttäjän dataa ei lähetetä), ei koskaan repoon. Lähetys ei saa estää kirjaamista.
 - Terveys-osio (v0.9.0): nappi Keho-välilehdellä, näkyy vain käyttäjälle, jolla on `terveys/yhteenveto`. Eri laitteiden arvoja ei keskiarvoisteta yhteen. Viitearvot näytetään laboratorion raportin mukaan, ei omia tulkintoja. Terveystietoja tai raportteja ei koskaan repoon.
+- Huomiot ja tagit (v0.10.0, `docs/speksit/v0.10.0.md`): oranssi tagi vain, kun mittarilla on lähteistetty yleinen raja tai labran viitearvo. Ero omaan tavalliseen tasoon on sininen tagi. HRV:lle ei ole yleistä viitearvoa. Jokaisella mittarilla on selitys ja lähde (`TERV_INFO`, `LAB_INFO`). Uudelle rajalle tarvitaan lähde.
 - Ei salin nimeä, ei lämmittelymerkintöjä.
 
 ## iPhone-erityispiirteet (älä riko)
@@ -66,6 +67,7 @@ iOS 26 -henkinen: tumma ensisijainen teema, 4 pintatasoa (`--s1..--s3`) sävyero
 
 - v0.8.0: automaattinen varmuuskopion lähetys omalle palvelimelle.
 - v0.9.0: Terveys-osio (uni, palautuminen, liikunta, laboratoriotulokset).
+- v0.10.0: Terveys-osion huomiot, viitearvotagit ja i-painikkeen lisätiedot.
 
 ## Ideoita, ei päätetty
 RIR/RPE per sarja, levylaskin, fiilismerkintä (uni/energia 1–5), jaksoyhteenveto, CSV-tuonti, .xlsx-vienti, liikekohtaiset kehityskäyrät. Kysy Otolta ennen toteutusta.

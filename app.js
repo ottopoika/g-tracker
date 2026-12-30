@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.9.0";
+const VERSION = "0.10.0";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -1033,10 +1033,10 @@ function openHealth() {
   render(); scrollTo(0, 0);
 }
 const isoMinus = days => { const d = new Date(todayISO() + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - days); return d.toISOString().slice(0, 10); };
-function healthSeries(k, jakso) {
+function healthSeries(k, jakso, paivittain) {
   const alku = jakso === "kaikki" ? "" : isoMinus(+jakso - 1), pts = [];
   for (const v of TERV.vuodet || []) { const a = v.arvot?.[k]; if (a) v.paivat.forEach((pvm, i) => { if (a[i] != null && pvm >= alku) pts.push({ pvm, v: a[i], laite: v.lahteet?.[k]?.[i] || "" }); }); }
-  if (jakso === "90") return pts;
+  if (jakso === "90" || paivittain) return pts;
   // 1 v = viikkokeskiarvot, kaikki = kuukausikeskiarvot. Eri laitteiden lukuja ei lasketa samaan keskiarvoon.
   const ryh = new Map();
   for (const p of pts) {
@@ -1107,7 +1107,153 @@ function renderHealth() {
   $view.querySelectorAll("[data-hm]").forEach(b => b.onclick = () => { TERV.mittari = b.dataset.hm; render(); if (b.classList.contains("tile")) document.getElementById("hcard").scrollIntoView({ behavior: "smooth", block: "center" }); });
   $view.querySelectorAll("[data-jakso]").forEach(b => b.onclick = () => { TERV.jakso = b.dataset.jakso; render(); });
   const lk = document.getElementById("lkaikki"); if (lk) lk.onclick = () => { TERV.liikuntaKaikki = true; render(); };
+  $view.querySelectorAll("[data-info]").forEach(b => b.onclick = () => openMetricInfo(b.dataset.info));
+  $view.querySelectorAll("[data-labinfo]").forEach(b => b.onclick = () => openLabInfo(b.dataset.labinfo));
   bindHealthChart();
+}
+// ----- Terveys: huomiot ja lisätiedot (v0.10.0) -----
+// Kaksi eri vertailua, joita ei sekoiteta: yleinen viitearvo (varoitustagi) ja oma tavallinen taso (neutraali tagi).
+// Viitearvotagi vain mittareille, joilla on lähteistetty raja. Lähteet näkyvät i-painikkeen takana.
+const LAHTEET = {
+  uni: ["AASM: aikuisen unen määrä", "https://aasm.org/seven-or-more-hours-of-sleep-per-night-a-health-necessity/"],
+  vaiheet: ["StatPearls: unen vaiheet", "https://www.ncbi.nlm.nih.gov/books/NBK526132/"],
+  tarkkuus: ["the5krunner: Garminin univaiheet", "https://the5krunner.com/garmin-features/sleep/sleep-stages/"],
+  pisteet: ["the5krunner: Garminin unipisteet", "https://the5krunner.com/2026/12/25/garmin-sleep-score-good-night/"],
+  hrv: ["Garmin: HRV-tila", "https://www.garmin.com/en-AU/blog/understanding-the-hrv-status-on-your-garmin-smartwatch/"],
+  syke: ["Mayo Clinic: leposyke", "https://www.mayoclinic.org/healthy-lifestyle/fitness/expert-answers/heart-rate/faq-20057979"],
+  bb: ["Garmin: Body Battery", "https://www8.garmin.com/manuals/webhelp/venu/EN-US/GUID-87E1392B-2C55-40B7-A1FF-3AB9252DA0A0.html"],
+  stressi: ["Garmin: stressitaso", "https://www8.garmin.com/manuals/webhelp/venu/EN-US/GUID-9282196F-D969-404D-B678-F48A13D8D0CB.html"],
+  askeleet: ["Lancet Public Health 2025: askeleet ja terveys", "https://pubmed.ncbi.nlm.nih.gov/40713949/"],
+  vo2: ["Garmin / Cooper Institute: VO2max-luokat", "https://www8.garmin.com/manuals/webhelp/venu/EN-US/GUID-1FBCCD9E-19E1-4E4C-BD60-1793B5B97EB3.html"]
+};
+const HRV_INFO = { mita: "Sydän ei lyö täysin tasaisesti. Sykevälivaihtelu kertoo millisekunteina, kuinka paljon lyöntien väli vaihtelee. Se kuvaa, miten hyvin kehosi on palautunut kuormituksesta.",
+  seuraa: "Katso suuntaa, älä yksittäistä yötä. Jos lukema pysyy useita päiviä alle oman tavallisen tasosi, taustalla voi olla kova treeni, huono uni, stressi, alkoholi tai liian vähäinen ravinto. Silloin kevyempi päivä voi olla paikallaan.",
+  hyva: "Yhtä kaikille hyvää lukua ei ole, eikä omaa lukua kannata verrata muihin. Hyvä tulos on se, että pysyt omalla tavallisella tasollasi. Suurempi ei aina ole parempi: selvästi tavallista korkeampi lukema voi liittyä palautumiseen kovasta kuormasta. Kello tarvitsee noin kolme viikkoa oman tasosi oppimiseen.", l: ["hrv"] };
+const VAIHE_SEURAA = "Kello arvioi univaiheet epätarkasti, joten yhden yön luvusta ei kannata huolestua. Katso mieluummin unen kokonaismäärää ja sitä, miten virkeä olet.";
+const TERV_INFO = {
+  uni_h: { mita: "Nukuttu aika ilman valveillaoloa.", seuraa: "Seuraa viikon tai kuukauden keskiarvoa. Yksi lyhyt yö kertoo vähän, toistuvat lyhyet yöt enemmän.", hyva: "Aikuiselle suositellaan vähintään 7 tuntia yössä. Yli 9 tuntia voi olla sopiva esimerkiksi nuorille aikuisille, univelan jälkeen tai sairaana.", l: ["uni"] },
+  syva_h: { mita: "Syvin univaihe, joka painottuu alkuyöhön.", seuraa: VAIHE_SEURAA, hyva: "Aikuisella tyypillisesti noin 15–25 % yöstä. Osuus pienenee iän myötä.", l: ["vaiheet", "tarkkuus"] },
+  rem_h: { mita: "Univaihe, jossa nähdään eniten unia. Se painottuu aamuyöhön, joten lyhyt yö vähentää sitä.", seuraa: VAIHE_SEURAA, hyva: "Aikuisella tyypillisesti noin 20–25 % yöstä.", l: ["vaiheet", "tarkkuus"] },
+  kevyt_h: { mita: "Kevyempi univaihe, jota on yöstä eniten.", seuraa: VAIHE_SEURAA, hyva: "Aikuisella tyypillisesti noin puolet yöstä. Omaa tavoitetta sille ei tarvita.", l: ["vaiheet", "tarkkuus"] },
+  unipisteet: { mita: "Kellon oma arvio yöstä asteikolla 0–100. Se yhdistää unen määrän, laadun ja palautumisen.", seuraa: "Vertaa vain saman laitteen pisteitä. Garmin ja Polar laskevat ne eri tavalla.", hyva: "Garminin luokat: 90–100 erinomainen, 80–89 hyvä, 60–79 kohtalainen, alle 60 heikko. Kohtalainen on Garminin käyttäjille tavallinen tulos.", l: ["pisteet"] },
+  hrv_ms: HRV_INFO,
+  hrv_sdnn_ms: { ...HRV_INFO, hyva: "Yhtä kaikille hyvää lukua ei ole. Tämä on Applen laskutapa (SDNN), joten lukua ei voi verrata Garminin tai Polarin yölliseen sykevälivaihteluun." },
+  leposyke: { mita: "Sydämen lyönnit minuutissa levossa.", seuraa: "Seuraa muutosta omaan tasoosi. Usean päivän nousu voi liittyä esimerkiksi huonoon uneen, stressiin, kuormitukseen tai alkavaan flunssaan.", hyva: "Aikuisen tavallinen leposyke on 60–100. Hyväkuntoisella se voi olla lähempänä 40:tä. Ota yhteys terveydenhuoltoon, jos leposyke on toistuvasti yli 100, tai jos matalaan sykkeeseen liittyy pyörtymistä, huimausta tai hengenahdistusta tai et ole harjoitellut säännöllisesti.", l: ["syke"] },
+  body_battery: { mita: "Garminin arvio voimavaroista asteikolla 0–100. Se perustuu sykevälivaihteluun, stressiin, uneen ja liikkumiseen. Tässä näkyy päivän korkein lukema.", seuraa: "Katso, kuinka korkealle lataus nousee yön aikana. Jos se jää useana aamuna tavallista matalammaksi, palautuminen on jäänyt vajaaksi.", hyva: "Garminin luokat: 76–100 erittäin korkea, 51–75 korkea, 26–50 keskitaso, 0–25 matala. Tämä on kellon arvio, ei terveydentilan mittari.", l: ["bb"] },
+  stressi: { mita: "Garminin arvio kehon kuormituksesta asteikolla 0–100. Se lasketaan sykevälivaihtelusta, joten myös liikunta, sairaus ja alkoholi voivat nostaa sitä.", seuraa: "Vertaa päivän keskiarvoa omaan tasoosi.", hyva: "Garminin luokat: 0–25 lepo, 26–50 matala, 51–75 keskitaso, 76–100 korkea.", l: ["stressi"] },
+  askeleet: { mita: "Päivän askeleet. Kuluva päivä tulee mukaan vasta, kun se on kokonaan ohi.", seuraa: "Katso 30 päivän keskiarvoa, koska yksittäiset päivät vaihtelevat. Salitreeni, pyöräily ja uinti eivät juuri näy askeleissa.", hyva: "Laajassa tutkimuskoosteessa noin 7 000 askelta päivässä liittyi selvästi pienempään sairastumisen ja kuoleman riskiin kuin 2 000. Jo 4 000 oli parempi kuin 2 000. 10 000 sopii tavoitteeksi, jos liikut jo paljon.", l: ["askeleet"] },
+  vo2max: { mita: "Arvio siitä, kuinka paljon happea kehosi pystyy käyttämään kovassa rasituksessa. Se kuvaa kestävyyskuntoa.", seuraa: "Muutos näkyy viikoissa ja kuukausissa, ei päivissä. Kello arvioi luvun sykkeestä ja vauhdista, joten eri laitteiden luvut voivat poiketa toisistaan.", hyva: "Hyvä taso riippuu iästä ja sukupuolesta.", l: ["vo2"] }
+};
+// Cooper Institute: persentiilit 40, 60, 80 ja 95 ikäryhmittäin 20–29, 30–39, … 70–79
+const VO2_RAJAT = { m: [[41.7, 45.4, 51.1, 55.4], [40.5, 44, 48.3, 54], [38.5, 42.4, 46.4, 52.5], [35.6, 39.2, 43.4, 48.9], [32.3, 35.5, 39.5, 45.7], [29.4, 32.3, 36.7, 42.1]],
+  n: [[36.1, 39.5, 43.9, 49.6], [34.4, 37.8, 42.4, 47.4], [33, 36.3, 39.7, 45.3], [30.1, 33, 36.7, 41.1], [27.5, 30, 33, 37.8], [25.9, 28.1, 30.9, 36.7]] };
+const VO2_LUOKAT = ["Heikko", "Kohtalainen", "Hyvä", "Erinomainen", "Huippu"];
+function vo2Rajat() { const p = S.meta?.terveysProfiili; if (!p?.syntymavuosi || !VO2_RAJAT[p.taulukko]) return null; return VO2_RAJAT[p.taulukko][Math.floor((new Date().getFullYear() - p.syntymavuosi) / 10) - 2] || null; }
+// Oma tavallinen taso: sama sääntö kuin terveyspaneelissa (mediaani ± hajonta, 60 edellistä päivää, sama laite, vähintään 21 arvoa).
+const TASO = { uni_h: { min: () => 0.75, askel: 1 / 60 }, leposyke: { min: () => 3, askel: 1 }, hrv_ms: { min: m => 0.1 * m, askel: 1 } }, TASO_N = 21;
+const mediaani = a => { const b = [...a].sort((x, y) => x - y), i = b.length >> 1; return b.length % 2 ? b[i] : (b[i - 1] + b[i]) / 2; };
+function omaTaso(k, x) {
+  const t = TASO[k]; if (!t || !TERV.vuodet) return null;
+  const d = new Date(x.pvm + "T12:00:00Z"); d.setUTCDate(d.getUTCDate() - 60); const alku = d.toISOString().slice(0, 10);
+  const vs = healthSeries(k, "kaikki", true).filter(p => p.laite === x.lahde && p.pvm >= alku && p.pvm < x.pvm).map(p => p.v);
+  if (vs.length < TASO_N) return { n: vs.length };
+  const m = mediaani(vs), w = Math.max(2 * 1.48 * mediaani(vs.map(v => Math.abs(v - m))), t.min(m)), pyor = v => Math.round(v / t.askel) * t.askel;
+  const ala = pyor(m - w), yla = pyor(m + w), v = pyor(x.arvo);
+  return { n: vs.length, ala, yla, tila: v < ala - 1e-9 ? "alle" : v > yla + 1e-9 ? "yli" : "ok" };
+}
+// Palauttaa { teksti, tagit: [[teksti, "viite" | "oma"]] }
+function healthInsight(k) {
+  const x = TERV.yht?.viimeisin?.[k], m = tervM(k); if (!x) return { teksti: "", tagit: [] };
+  const v = x.arvo, tagit = [], osat = [];
+  if (daysBetween(x.pvm, todayISO()) > (k === "vo2max" ? 90 : 7)) return { teksti: "Uutta mittausta ei ole vähään aikaan, joten arvoa ei verrata.", tagit };
+  const t = omaTaso(k, x);
+  const ero = x.ka30 == null ? null : v - x.ka30, pieni = m.u === "h" ? 0.25 : Math.max(0.03 * Math.abs(x.ka30 || 0), 1);
+  const keskiarvo = ero == null ? "" : Math.abs(ero) < pieni ? "Lähellä keskiarvoasi." : `${m.u === "h" && Math.abs(ero) < 1 ? Math.round(Math.abs(ero) * 60) + "\u00a0min" : fmtT(Math.abs(ero), m)} ${ero > 0 ? "yli" : "alle"} keskiarvosi.`;
+  if (t?.tila) {
+    osat.push(`${t.tila === "ok" ? "Tavallisella tasollasi" : "Tavallinen tasosi on"} ${t.tila === "ok" ? "(" : ""}${fmtT(t.ala, m)}–${fmtT(t.yla, m)}${t.tila === "ok" ? ")" : ""}.`);
+    if (t.tila !== "ok") tagit.push([t.tila === "yli" ? "Tavallista enemmän" : "Tavallista vähemmän", "oma"]);
+  } else if (keskiarvo) osat.push(keskiarvo);
+  if (k === "uni_h" && Math.round(v * 60) < 420) tagit.unshift(["Alle 7 h", "viite"]);
+  if (k === "hrv_ms" && t && !t.tila) osat.push(`Oma tasosi selviää, kun öitä on ${TASO_N} (nyt ${t.n}).`);
+  if (k === "leposyke") { if (v > 100) tagit.unshift(["Yli 100", "viite"]); else if (v < 40) tagit.unshift(["Alle 40", "viite"]); else if (v < 60) osat.push("Alle 60 on tavallista hyväkuntoisilla."); }
+  if (k === "body_battery") { osat.unshift(v > 75 ? "Latautui erittäin hyvin." : v > 50 ? "Latautui hyvin." : v > 25 ? "Latautui osittain." : "Lataus jäi matalaksi."); if (v <= 25) tagit.push(["Matala", "viite"]); }
+  if (k === "stressi") { osat.unshift(v <= 25 ? "Lepotasolla." : v <= 50 ? "Matala." : v <= 75 ? "Keskitasoa." : "Korkea."); if (v > 75) tagit.push(["Korkea", "viite"]); }
+  if (k === "askeleet" && x.ka30 != null) { osat.length = 0; osat.push(x.ka30 < 7000 ? `Keskiarvosi on ${fmtT(x.ka30, m)}. Hyödyt ovat selviä noin 7\u00a0000:ssa.` : "Keskiarvosi on vähintään 7\u00a0000, jossa hyödyt ovat jo selviä."); if (x.ka30 < 7000) tagit.push(["Ka. alle 7\u00a0000", "viite"]); }
+  if (k === "unipisteet" && x.lahde === "Garmin") { osat.unshift(v >= 90 ? "Erinomainen." : v >= 80 ? "Hyvä." : v >= 60 ? "Kohtalainen, Garminin käyttäjille tavallinen." : "Heikko."); if (v < 60) tagit.push(["Alle 60", "viite"]); }
+  const osuus = { syva_h: "15–25", rem_h: "20–25", kevyt_h: "50–55" }[k], uni = TERV.yht.viimeisin.uni_h;
+  if (osuus && uni?.arvo && uni.pvm === x.pvm && uni.lahde === x.lahde) osat.unshift(`${Math.round(100 * v / uni.arvo)}\u00a0% yöstä, tyypillisesti ${osuus}\u00a0%.`);
+  if (k === "vo2max") { const r = vo2Rajat(); if (r) { const i = r.filter(y => v >= y).length; osat.unshift(`${VO2_LUOKAT[i]} ikäryhmässäsi.`); if (!i) tagit.push(["Alle ikäryhmän tason", "viite"]); } else osat.push("Lisää syntymävuosi i\u2011painikkeesta, niin näet tasosi."); }
+  return { teksti: osat.join(" "), tagit };
+}
+const tagHtml = tagit => tagit.map(([t, laji]) => `<span class="htag ${laji}">${esc(t)}</span>`).join("");
+const infoBtn = (attr, k, n) => `<button class="ibtn" data-${attr}="${esc(k)}" aria-label="Lisätietoja: ${esc(n)}"><span aria-hidden="true">i</span></button>`;
+function openInfo(otsikko, piirra, sido) {
+  document.getElementById("info")?.remove();
+  const d = document.createElement("dialog"); d.id = "info"; d.setAttribute("aria-labelledby", "info-h"); document.body.appendChild(d);
+  const paivita = () => { d.innerHTML = `<div class="info-in"><div class="row space"><h3 id="info-h">${esc(otsikko)}</h3><button class="small" id="info-x">Sulje</button></div>${piirra()}</div>`; d.querySelector("#info-x").onclick = () => d.close(); sido?.(d, paivita); };
+  paivita();
+  d.addEventListener("click", e => { if (e.target === d) d.close(); }); d.addEventListener("close", () => d.remove());
+  d.showModal();
+}
+const infoOsa = (o, t) => t ? `<h4>${o}</h4><p>${esc(t)}</p>` : "";
+function openMetricInfo(k) {
+  const m = tervM(k), i = TERV_INFO[k]; if (!i) return;
+  openInfo(m.n, () => {
+    const x = TERV.yht?.viimeisin?.[k], h = healthInsight(k), r = k === "vo2max" ? vo2Rajat() : null, p = S.meta?.terveysProfiili || {};
+    return `${x ? `<div class="info-nyt"><b class="num">${fmtT(x.arvo, m)}</b> ${tagHtml(h.tagit)}<p class="muted">${esc(h.teksti)}</p></div>` : ""}
+      ${infoOsa("Mitä se kertoo", i.mita)}${infoOsa("Mitä kannattaa seurata", i.seuraa)}${infoOsa("Mikä on hyvä tulos", i.hyva)}
+      ${r ? `<div class="kv">${VO2_LUOKAT.map((n, j) => `<span>${n}</span><b>${j ? `${fmtN(r[j - 1])}${r[j] ? "–" + fmtN(r[j] - 0.1) : " tai yli"}` : "alle " + fmtN(r[0])}</b>`).join("")}</div>` : ""}
+      ${k === "vo2max" ? `<div class="row" style="align-items:flex-end"><div style="flex:1"><label for="tp-v">Syntymävuosi</label><input id="tp-v" inputmode="numeric" maxlength="4" value="${esc(p.syntymavuosi)}"></div>
+        <div style="flex:1"><label for="tp-t">Viitetaulukko</label><select id="tp-t"><option value="">Valitse…</option><option value="m" ${p.taulukko === "m" ? "selected" : ""}>Miehet</option><option value="n" ${p.taulukko === "n" ? "selected" : ""}>Naiset</option></select></div></div><button class="primary block" id="tp-ok" style="margin-top:12px">Näytä tasoni</button>` : ""}
+      <p class="muted info-l">Lähteet: ${i.l.map(n => `<a href="${LAHTEET[n][1]}" target="_blank" rel="noopener noreferrer">${esc(LAHTEET[n][0])}</a>`).join(", ")}. Tiedot ovat yleisiä eivätkä korvaa lääkärin arviota.</p>`;
+  }, (d, paivita) => {
+    const ok = d.querySelector("#tp-ok"); if (!ok) return;
+    ok.onclick = () => {
+      const v = num(d.querySelector("#tp-v").value), t = d.querySelector("#tp-t").value, ika = new Date().getFullYear() - v;
+      if (!Number.isInteger(v) || ika < 20 || ika > 79) { toast("Taulukko kattaa iät 20–79. Tarkista syntymävuosi.", 4000); return; }
+      if (!t) { toast("Valitse viitetaulukko"); return; }
+      saveMeta({ terveysProfiili: { syntymavuosi: v, taulukko: t } }); paivita(); render();
+    };
+  });
+}
+// Yleiset selitykset kokeittain (avain = tulokset[].avain). Pohjana laboratorion raportin selitykset.
+const LAB_INFO = {
+  hba1c: "Kertoo verensokerin keskimääräisen tason viime viikkojen ja kuukausien ajalta. Koholla oleva arvo voi viitata diabeteksen riskiin.",
+  apob: "ApoB on LDL-hiukkasten tärkein rakenneosa. Se kuvaa valtimotautien riskiä tarkemmin kuin pelkkä kolesteroli etenkin ylipainossa, munuaissairauksissa ja diabeteksessa. Pienempi on parempi.",
+  kol: "Veren kolesterolin kokonaismäärä. Se sisältää sekä haitallisen että hyvän kolesterolin, joten katso sitä yhdessä LDL:n ja HDL:n kanssa.",
+  ldl: "Haitallinen kolesteroli, joka kertyy valtimoiden seinämiin. Pienempi on parempi. Tavoite on matalampi, jos sinulla on muita valtimotaudin riskitekijöitä.",
+  hdl: "Niin sanottu hyvä kolesteroli, joka liittyy tutkimuksissa parempaan verisuoniterveyteen.",
+  trigly: "Veren rasvoja, joita keho käyttää energiana. Arvoon vaikuttaa, oletko paastonnut ennen näytettä.",
+  kol_hdl_suhde: "Kokonaiskolesteroli jaettuna HDL:llä. Yksi tapa arvioida sydän- ja verisuonitautien riskiä. Pienempi on parempi.",
+  non_hdl: "Kaikki haitallinen kolesteroli yhteensä: kokonaiskolesteroli miinus HDL. Erityisen hyödyllinen, kun triglyseridit ovat korkealla. Pienempi on parempi.",
+  hcrp: "Mittaa matala-asteista tulehdusta ja valtimotaudin riskiä. Flunssa tai muu tulehdus voi nostaa arvoa tilapäisesti.",
+  testo_vapaa: "Se osa testosteronista, joka on vapaana ja aktiivisena veressä. Lasketaan testosteronista ja SHBG:stä.",
+  testo: "Testosteronin kokonaismäärä. Se vaihtelee vuorokauden mittaan, joten vertaa samaan aikaan otettuja näytteitä.",
+  shbg: "Maksan tuottama proteiini, joka sitoo sukupuolihormoneja. Siihen vaikuttavat hormonit, insuliini ja ruokavalio.",
+  krea: "Kertoo munuaisten toiminnasta. Suuri lihasmassa voi nostaa arvoa, vaikka munuaiset toimisivat hyvin. Kohonneen arvon syy selvitetään lääkärin kanssa.",
+  gfr: "Arvio siitä, kuinka hyvin munuaiset puhdistavat verta. Lasketaan kreatiniinista, joten myös lihasmassa vaikuttaa siihen.",
+  alat: "Kertoo maksan hyvinvoinnista. Esimerkiksi alkoholi ja rasvamaksa voivat nostaa arvoa, tilapäisesti myös kova treeni.",
+  ferrit: "Kertoo rautavarastoista. Matala arvo viittaa vähäisiin varastoihin. Tulehdus voi nostaa arvoa.",
+  tsh: "Aivolisäkkeen hormoni, joka ohjaa kilpirauhasta. Korkea arvo voi viitata kilpirauhasen vajaatoimintaan, matala liikatoimintaan.",
+  b12_tc2: "Aktiivinen B12-vitamiini, jota hermosto ja verenmuodostus tarvitsevat. Sitä saa eläinperäisestä ravinnosta ja lisäravinteista.",
+  d25: "D-vitamiinivarastot. Suomessa taso laskee usein talvella, kun aurinkoa on vähän.",
+  leuk: "Valkosolut, jotka torjuvat tulehduksia. Infektio voi muuttaa määrää tilapäisesti.",
+  eryt: "Punasolujen määrä. Punasolut kuljettavat happea.",
+  hb: "Hemoglobiini kuljettaa happea. Matala arvo tarkoittaa anemiaa, ja nestehukka voi nostaa arvoa.",
+  hkr: "Punasolujen osuus veren tilavuudesta. Nestehukka voi nostaa arvoa.",
+  mcv: "Punasolujen keskikoko. Auttaa selvittämään anemian syytä.",
+  mch: "Kuinka paljon hemoglobiinia yhdessä punasolussa on keskimäärin.",
+  trom: "Verihiutaleet, joita tarvitaan veren hyytymiseen.",
+  rdw: "Kuinka paljon punasolujen koko vaihtelee. Tulkitaan yhdessä muun verenkuvan kanssa."
+};
+const labViite = t => t.viite_ala != null && t.viite_yla != null ? `Viite ${fmtN(t.viite_ala, 2)}–${fmtN(t.viite_yla, 2)}` : t.viite_yla != null ? `Viite enintään ${fmtN(t.viite_yla, 2)}` : t.viite_ala != null ? `Viite vähintään ${fmtN(t.viite_ala, 2)}` : "Ei viitearvoa";
+const labTagi = t => t.tila === "yli" ? [["Yli viitearvon", "viite"]] : t.tila === "alle" ? [["Alle viitearvon", "viite"]] : [];
+function openLabInfo(avain) {
+  const r = TERV.labrat?.find(x => x.tulokset.some(t => t.avain === avain)), t = r?.tulokset.find(x => x.avain === avain); if (!t) return;
+  openInfo(t.nimi, () => `<div class="info-nyt"><b class="num">${esc(t.merkki)}${fmtN(t.arvo, 2)}</b> <span class="muted">${esc(t.yksikko)}</span> ${tagHtml(labTagi(t))}<p class="muted">${labViite(t)} · ${fiDate(r.pvm)}</p></div>
+    ${infoOsa("Mitä se kertoo", LAB_INFO[avain])}${infoOsa("Raportista", t.huomio)}
+    ${t.tila === "yli" || t.tila === "alle" ? infoOsa("Mitä seuraavaksi", "Yksi viitearvojen ulkopuolinen tulos ei vielä kerro sairaudesta. Ota tulos puheeksi lääkärin kanssa, joka osaa arvioida sen muiden tietojesi kanssa.") : ""}
+    <p class="muted info-l">Viitearvo on laboratorion raportista. Selitys on yleinen eikä korvaa lääkärin arviota.</p>`);
 }
 function healthOverview() {
   const v = TERV.yht.viimeisin || {}, ms = TERV.yht.mittarit || [];
@@ -1115,10 +1261,12 @@ function healthOverview() {
   const liik = (TERV.vuodet || []).flatMap(x => x.liikunta || []).sort((a, b) => (b.pvm + b.alku).localeCompare(a.pvm + a.alku));
   const chip = (attr, k, n, on) => `<button class="chip ${on ? "sel" : ""}" data-${attr}="${k}" aria-pressed="${on}">${esc(n)}</button>`;
   return `<div class="tiles">${TERV_RUUDUT.filter(k => v[k]).map(k => { const m = tervM(k), x = v[k];
-    return `<button class="tile ${TERV.mittari === k ? "sel" : ""}" data-hm="${k}"><div class="tl-l">${esc(m.n)}</div><div class="tl-v ${m.u === "h" ? "tl-h" : ""}">${fmtT(x.arvo, m)}</div>
-      <div class="tl-d">${x.ka30 != null ? `ka. ${fmtT(x.ka30, m)} ` : ""}<span>${x.ka30 != null ? "/ 30 pv<br>" : ""}${relAgo(x.pvm)} · ${esc(x.lahde)}</span></div></button>`; }).join("")}</div>
+    const h = healthInsight(k);
+    return `<div class="tilew"><button class="tile ${TERV.mittari === k ? "sel" : ""}" data-hm="${k}"><div class="tl-l">${esc(m.n)}</div><div class="tl-v ${m.u === "h" ? "tl-h" : ""}">${fmtT(x.arvo, m)}</div>
+      ${h.tagit.length ? `<div class="htags">${tagHtml(h.tagit)}</div>` : ""}<div class="tl-i">${esc(h.teksti)}</div>
+      <div class="tl-d"><span>${x.ka30 != null ? `ka. ${fmtT(x.ka30, m)} / 30 pv<br>` : ""}${relAgo(x.pvm)} · ${esc(x.lahde)}</span></div></button>${infoBtn("info", k, m.n)}</div>`; }).join("")}</div>
     <h2>Kehitys</h2><div class="chips" id="hchips">${ms.map(m => chip("hm", m.k, m.n, TERV.mittari === m.k)).join("")}</div>
-    <div class="card" id="hcard"><div class="row space" style="flex-wrap:wrap;margin-bottom:8px"><h3>${esc(tervM(TERV.mittari).n)}</h3><div class="row" style="gap:4px">${TERV_JAKSOT.map(([k, n]) => chip("jakso", k, n, TERV.jakso === k)).join("")}</div></div>${healthChart(TERV.mittari)}</div>
+    <div class="card" id="hcard"><div class="row space" style="flex-wrap:wrap;margin-bottom:8px"><div class="row" style="gap:2px"><h3>${esc(tervM(TERV.mittari).n)}</h3>${infoBtn("info", TERV.mittari, tervM(TERV.mittari).n)}</div><div class="row" style="gap:4px">${TERV_JAKSOT.map(([k, n]) => chip("jakso", k, n, TERV.jakso === k)).join("")}</div></div>${(h => `<p class="tl-i" id="hinsight">${tagHtml(h.tagit)} ${esc(h.teksti)}</p>`)(healthInsight(TERV.mittari))}${healthChart(TERV.mittari)}</div>
     <h2>Liikunta</h2>${!TERV.vuodet ? `<p class="muted">Haetaan…</p>` : liik.length ? `<p class="muted" style="font-size:14px;margin-top:-6px">Salitreenit löytyvät Historiasta.</p>${liik.slice(0, TERV.liikuntaKaikki ? 1e9 : 8).map(l => `<div class="list-item row space"><div><b>${esc(l.laji)}</b><div class="muted" style="font-size:14px">${fiDate(l.pvm)} · ${esc(l.lahde)}</div></div>
       <div class="muted num" style="text-align:right;font-size:15px">${[l.kesto_min ? `${l.kesto_min} min` : "", l.matka_km ? `${fmtN(l.matka_km)} km` : "", l.syke ? `syke ${l.syke}` : ""].filter(Boolean).join(" · ")}</div></div>`).join("")}
       ${!TERV.liikuntaKaikki && liik.length > 8 ? `<button class="ghost block" id="lkaikki">Näytä kaikki (${liik.length})</button>` : ""}` : `<p class="muted">Ei muita liikuntasuorituksia.</p>`}`;
@@ -1138,11 +1286,10 @@ function labView() {
   TERV.labrat.forEach(r => r.tulokset.forEach(t => { const u = uusin.get(t.avain); if (!u) uusin.set(t.avain, { ...t, pvm: r.pvm }); else if (!u.ed) u.ed = { ...t, pvm: r.pvm }; }));
   const kaikki = [...uusin.values()], ulkona = kaikki.filter(t => t.tila === "yli" || t.tila === "alle"), ok = kaikki.filter(t => t.tila === "ok");
   const luku = t => `${esc(t.merkki)}${fmtN(t.arvo, 2)}`;
-  const viite = t => t.viite_ala != null && t.viite_yla != null ? `Viite ${fmtN(t.viite_ala, 2)}–${fmtN(t.viite_yla, 2)}` : t.viite_yla != null ? `Viite enintään ${fmtN(t.viite_yla, 2)}` : t.viite_ala != null ? `Viite vähintään ${fmtN(t.viite_ala, 2)}` : "Ei viitearvoa";
-  const rivi = t => `<div class="lab"><div class="row space"><div class="lab-n"><b>${esc(t.nimi)}</b><div class="muted lab-s">${esc(t.lyhenne)}${t.pvm !== viim.pvm ? ` · ${fiDate(t.pvm)}` : ""}</div></div>
+  const rivi = t => `<div class="lab"><div class="row space"><div class="lab-n"><b>${esc(t.nimi)}</b>${LAB_INFO[t.avain] || t.huomio ? infoBtn("labinfo", t.avain, t.nimi) : ""}<div class="muted lab-s">${esc(t.lyhenne)}${t.pvm !== viim.pvm ? ` · ${fiDate(t.pvm)}` : ""}</div></div>
       <div class="lab-v"><b class="num">${luku(t)}</b> <span class="muted">${esc(t.yksikko)}</span></div></div>${labBar(t)}
-    <div class="row space lab-s"><span class="muted">${viite(t)}</span>${t.tila ? `<span class="${t.tila === "ok" ? "lab-ok" : "warn-text"}">${{ ok: "Viitearvoissa", yli: "Yli viitearvon", alle: "Alle viitearvon" }[t.tila]}</span>` : ""}</div>
-    ${t.ed ? `<div class="muted lab-s">Edellinen ${luku(t.ed)} ${esc(t.ed.yksikko)} (${fiDate(t.ed.pvm)})</div>` : ""}${t.huomio ? `<div class="muted lab-s">${esc(t.huomio)}</div>` : ""}</div>`;
+    <div class="row space lab-s"><span class="muted">${labViite(t)}</span>${t.tila === "ok" ? `<span class="lab-ok">Viitearvoissa</span>` : tagHtml(labTagi(t))}</div>
+    ${t.ed ? `<div class="muted lab-s">Edellinen ${luku(t.ed)} ${esc(t.ed.yksikko)} (${fiDate(t.ed.pvm)})</div>` : ""}</div>`;
   const ryhmat = [...new Set([...LAB_RYHMAT, ...kaikki.map(t => t.ryhma)])].map(g => [g, kaikki.filter(t => t.ryhma === g && !ulkona.includes(t))]).filter(([, x]) => x.length);
   return `<div class="card"><div class="mhead"><div><b>${fiDate(viim.pvm)}</b> <span class="muted">· ${relAgo(viim.pvm)}</span></div><span class="badge dev">${esc(viim.laboratorio)}</span></div>
       <div class="stat" style="margin-top:12px"><div><b>${ok.length}</b>viitearvoissa</div><div><b class="${ulkona.length ? "warn-text" : ""}">${ulkona.length}</b>ulkopuolella</div></div></div>

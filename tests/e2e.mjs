@@ -50,16 +50,16 @@ function terveysdata() {
   const docs = {}, kaikki = paivia(500), raja = kaikki[400];
   for (const vuosi of new Set(kaikki.map(p => p.slice(0, 4)))) {
     const paivat = kaikki.filter(p => p.startsWith(vuosi)), laite = p => p < raja ? "Kello A" : "Kello B";
-    docs["terveys/" + vuosi] = { vuosi: +vuosi, paivat, arvot: { uni_h: paivat.map((_, i) => i % 9 ? 7 + (i % 5) / 4 : null), askeleet: paivat.map((_, i) => 6000 + i % 7 * 500) },
-      lahteet: { uni_h: paivat.map((p, i) => i % 9 ? laite(p) : null), askeleet: paivat.map(laite) },
+    docs["terveys/" + vuosi] = { vuosi: +vuosi, paivat, arvot: { uni_h: paivat.map((_, i) => i % 9 ? 7 + (i % 5) / 4 : null), askeleet: paivat.map((_, i) => 6000 + i % 7 * 500), leposyke: paivat.map((_, i) => 53 + i % 3) },
+      lahteet: { uni_h: paivat.map((p, i) => i % 9 ? laite(p) : null), askeleet: paivat.map(laite), leposyke: paivat.map(laite) },
       liikunta: paivat.filter((_, i) => i % 30 === 0).map(pvm => ({ pvm, alku: "10:00", laji: "Juoksu", kesto_min: 30, matka_km: 5.2, kcal: 300, syke: 140, lahde: laite(pvm) })) };
   }
   const eilen = kaikki.at(-1), koe = (avain, nimi, ryhma, arvo, viite_ala, viite_yla, tila, merkki = "") => ({ avain, nimi, lyhenne: avain.toUpperCase(), ryhma, merkki, arvo, yksikko: "mmol/l", viite_ala, viite_yla, tila, huomio: "" });
   docs["terveys/yhteenveto"] = { muoto: "terveys-1", paivitetty: eilen + "T10:40:00+02:00", labrat: 2,
-    mittarit: [{ k: "uni_h", n: "Uni", u: "h", d: 2, ryhma: "Uni", huomio: "" }, { k: "askeleet", n: "Askeleet", u: "", d: 0, ryhma: "Liike", huomio: "" }],
-    viimeisin: { uni_h: { arvo: 7.5, pvm: eilen, lahde: "Kello B", ka30: 7.25 }, askeleet: { arvo: 12345, pvm: eilen, lahde: "Kello B", ka30: null } } };
-  docs["laboratorio/lab-2"] = { pvm: "2026-02-01", laboratorio: "Testilab", tulokset: [koe("aaa", "Koe A", "Sydän", 9.5, null, 5, "yli"), koe("bbb", "Koe B sukupuolihormoneja sitova glomerulussuodosnopeus", "Maksa", 20, 0, 50, "ok"), koe("ccc", "Koe C", "Vitamiinit", 128, 50, null, "ok", ">"), koe("ddd", "Koe D", "Verenkuva", 11, null, null, null)] };
-  docs["laboratorio/lab-1"] = { pvm: "2025-02-01", laboratorio: "Testilab", tulokset: [koe("aaa", "Koe A", "Sydän", 4.5, null, 5, "ok")] };
+    mittarit: [{ k: "uni_h", n: "Uni", u: "h", d: 2, ryhma: "Uni", huomio: "" }, { k: "leposyke", n: "Leposyke", u: "/min", d: 0, ryhma: "Palautuminen", huomio: "" }, { k: "vo2max", n: "VO2max", u: "", d: 1, ryhma: "Liike", huomio: "" }, { k: "askeleet", n: "Askeleet", u: "", d: 0, ryhma: "Liike", huomio: "" }],
+    viimeisin: { leposyke: { arvo: 70, pvm: eilen, lahde: "Kello B", ka30: 54 }, vo2max: { arvo: 45, pvm: eilen, lahde: "Kello B", ka30: null }, uni_h: { arvo: 7.5, pvm: eilen, lahde: "Kello B", ka30: 7.25 }, askeleet: { arvo: 12345, pvm: eilen, lahde: "Kello B", ka30: 5000 } } };
+  docs["laboratorio/lab-2"] = { pvm: "2026-02-01", laboratorio: "Testilab", tulokset: [koe("ldl", "Koe A", "Sydän", 9.5, null, 5, "yli"), koe("bbb", "Koe B sukupuolihormoneja sitova glomerulussuodosnopeus", "Maksa", 20, 0, 50, "ok"), koe("ccc", "Koe C", "Vitamiinit", 128, 50, null, "ok", ">"), koe("ddd", "Koe D", "Verenkuva", 11, null, null, null)] };
+  docs["laboratorio/lab-1"] = { pvm: "2025-02-01", laboratorio: "Testilab", tulokset: [koe("ldl", "Koe A", "Sydän", 4.5, null, 5, "ok")] };
   return docs;
 }
 const browser = await chromium.launch(process.env.CHROMIUM_PATH ? { executablePath: process.env.CHROMIUM_PATH } : {});
@@ -161,6 +161,18 @@ try {
     await pg.click("#terveys"); await W(250);
     check("terveys: viimeisimmät arvot", (await pg.locator(".tile[data-hm=uni_h] .tl-v").textContent()) === "7\u00a0h 30\u00a0min" && (await pg.locator(".tile[data-hm=askeleet] .tl-v").textContent()) === "12\u00a0345");
     check("terveys: kaavio ja päivittäiset arvot", await pg.locator("#hchart .hp").count() > 60);
+    // v0.10.0: huomiot, tagit ja i-painike
+    const ruutu = k => pg.locator(".tilew", { has: pg.locator(`[data-hm=${k}]`) });
+    check("huomiot: jokaisessa ruudussa teksti ja i-painike", (await pg.locator(".tilew .tl-i").allTextContents()).every(t => t.trim().length > 5) && await pg.locator(".tilew .ibtn").count() === 4);
+    check("huomiot: uni suosituksessa ilman tagia", await ruutu("uni_h").locator(".htag.viite").count() === 0);
+    check("huomiot: oma tavallinen taso erotetaan viitearvosta", (await ruutu("leposyke").locator(".htag.oma").textContent()) === "Tavallista enemmän" && (await ruutu("leposyke").locator(".tl-i").textContent()).includes("Tavallinen tasosi on 51") && await ruutu("leposyke").locator(".htag.viite").count() === 0);
+    check("huomiot: askelkeskiarvon tagi", (await ruutu("askeleet").locator(".htag.viite").textContent()).includes("alle 7"));
+    await ruutu("vo2max").locator(".ibtn").click(); await W(150);
+    check("lisätiedot: selitys ja lähde", (await pg.locator("#info").textContent()).includes("Mikä on hyvä tulos") && await pg.locator("#info .info-l a[href^='https://']").count() === 1);
+    await pg.fill("#tp-v", String(new Date().getFullYear() - 35)); await pg.selectOption("#tp-t", "m"); await pg.click("#tp-ok"); await W(200);
+    check("lisätiedot: VO2max-luokka iän mukaan", (await pg.locator("#info .info-nyt").textContent()).includes("Hyvä ikäryhmässäsi"));
+    await pg.click("#info-x"); await W(150);
+    check("lisätiedot: sulkeutuu ja huomio päivittyy", await pg.locator("#info").count() === 0 && (await ruutu("vo2max").locator(".tl-i").textContent()).includes("Hyvä"));
     await pg.locator("#hchart svg").click({ position: { x: 200, y: 80 } }); await W(100);
     check("terveys: kaavion napautus näyttää arvon", /7 h|8 h/.test((await pg.locator("#hchart .tip").textContent()).replace(/\u00a0/g, " ")));
     await pg.click("[data-jakso=kaikki]"); await W(150);
@@ -174,6 +186,10 @@ try {
     check("labrat: ei vaakavieritystä", await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
     check("labrat: edellinen tulos vertailuna", (await pg.locator("#labulk").textContent()).includes("Edellinen 4,5"));
     check("labrat: kaikki kokeet ja mittausalueen ylitys", await pg.locator(".lab").count() === 4 && (await pg.locator(".lab", { hasText: "Koe C" }).textContent()).includes(">128"));
+    check("labrat: tagi vain poikkeavassa", await pg.locator(".lab .htag").count() === 1 && await pg.locator("#labulk .htag.viite").count() === 1);
+    await pg.click("[data-labinfo=ldl]"); await W(150);
+    check("labrat: lisätiedot", (await pg.locator("#info").textContent()).includes("Haitallinen kolesteroli") && (await pg.locator("#info").textContent()).includes("lääkärin"));
+    await pg.keyboard.press("Escape"); await W(150);
     await pg.click("#hback"); await W(150);
     check("terveys: takaisin Kehoon", (await pg.locator("h1").textContent()) === "Keho");
     // vienti
