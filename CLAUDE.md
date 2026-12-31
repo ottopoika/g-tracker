@@ -26,6 +26,7 @@ Henkilökohtainen salitreenien kirjaussovellus (PWA) Oton iPhonelle. Käyttökie
 - `kehonpaino/{id}`: `{pvm, paino_kg, huomio, lahde, kirjattu}`
 - `mittaukset/{id}`: kehonkoostumus `{pvm, aika?, laite, arvot{mittari: luku}, segmentit{oikea_kasi|vasen_kasi|keskivartalo|oikea_jalka|vasen_jalka: {rasvaprosentti, rasvamassa, rasvaton_massa, lihasmassa, suhde_pros}}, huomio, lahde}`
 - `terveys/yhteenveto`, `terveys/{vuosi}`, `laboratorio/{id}` (v0.9.0): oman palvelimen kirjoittama kopio terveystietokannasta (`docs/speksit/v0.9.0.md`). Sovellus vain lukee. Ei mukana vienneissä eikä palvelimelle lähetettävässä datassa.
+- `meta/garmin` (v0.15.0): Garmin-haun pyyntö ja vastaus `{treeni{id, alku}, pyydetty, vastattu, valmis, virhe}`. Sovellus kirjoittaa kaksi ensimmäistä, oma palvelin loput. Molemmat muuttavat vain omia kenttiään (merge). Ei mukana vienneissä.
 - `kaynnit/{id}`: vanhat salikäynnit 2023–2024 ilman sarjoja.
 Uudet kentät lisätään olemassa oleviin dokumentteihin; rakennetta ei muuteta niin, että vanha data rikkoutuu.
 
@@ -41,6 +42,7 @@ Uudet kentät lisätään olemassa oleviin dokumentteihin; rakennetta ei muuteta
 - Kehonkoostumus: eri laitteet mittaavat eri suureita. Tanitan `lihasmassa` ≠ InBody/Puhtin `luurankolihas`; `viskeraali_taso` ≠ `viskeraali_ala`. Vertailukelpoisiksi laitteiden välillä merkitään vain `ver: 1` -mittarit (paino, BMI, suositeltu paino); muut piirretään katkoviivalla laitteen vaihtuessa.
 - Lähetys omalle palvelimelle (v0.8.0, `docs/speksit/v0.8.0.md`): sama data kuin JSON-varmuuskopiossa (`backupData`). Palvelin lukee muotoa `treeni-varmuuskopio-1`, joten kenttiä ei poisteta eikä nimetä uudelleen. Osoite ja avain vain laitteen `localStorage`ssa käyttäjäkohtaisesti (toisen käyttäjän dataa ei lähetetä), ei koskaan repoon. Lähetys ei saa estää kirjaamista.
 - Terveys-osio (v0.9.0): nappi Keho-välilehdellä, näkyy vain käyttäjälle, jolla on `terveys/yhteenveto`. Eri laitteiden arvoja ei keskiarvoisteta yhteen. Viitearvot näytetään laboratorion raportin mukaan, ei omia tulkintoja. Terveystietoja tai raportteja ei koskaan repoon.
+- Garmin-haku (v0.15.0, `docs/speksit/v0.15.0.md`): palvelin hakee Garminin 2 h treenin aloituksesta tai heti, kun Terveys-osiossa painetaan "Synkronoi Garmin". Vain käyttäjälle, jolla on `terveys/yhteenveto`. Ei saa estää kirjaamista.
 - Huomiot ja tagit (v0.10.0, `docs/speksit/v0.10.0.md`): oranssi tagi vain, kun mittarilla on lähteistetty yleinen raja tai labran viitearvo. Ero omaan tavalliseen tasoon on sininen tagi. HRV:lle ei ole yleistä viitearvoa. Jokaisella mittarilla on selitys ja lähde (`TERV_INFO`, `LAB_INFO`). Uudelle rajalle tarvitaan lähde.
 - Varmuuskopiomuistutus (v0.11.0): jos `terveys/yhteenveto` sisältää kentän `varmuuskopio: {drive, treenit}` (viimeisin onnistunut Drive-kopio ja treenien haku), muistutus näkyy vain, kun jompikumpi puuttuu tai vanhempi on yli 7 päivää vanha. Muuten muistutetaan omasta viennistä 14 päivän välein.
 - Ei salin nimeä, ei lämmittelymerkintöjä.
@@ -76,6 +78,7 @@ iOS 26 -henkinen: tumma ensisijainen teema, 4 pintatasoa (`--s1..--s3`) sävyero
 - v0.12.0: treenin tasot (perus/plus), kestävyystreenit ja ohjelman vaihto.
 - v0.13.0: nousu, nopeus ja "Sama kuin viimeksi" kestävyystreeneihin.
 - v0.14.0: kestävyystreenin erittely laitteittain (esim. kuntopyörä + matto).
+- v0.15.0: Garmin-haku 2 h treenin aloituksesta ja napista.
 
 ## Ideoita, ei päätetty
 RIR/RPE per sarja, levylaskin, fiilismerkintä (uni/energia 1–5), jaksoyhteenveto, CSV-tuonti, .xlsx-vienti, liikekohtaiset kehityskäyrät. Kysy Otolta ennen toteutusta.

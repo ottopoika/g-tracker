@@ -243,6 +243,19 @@ try {
     await pg.click("#terveys"); await W(250);
     check("terveys: viimeisimmät arvot", (await pg.locator(".tile[data-hm=uni_h] .tl-v").textContent()) === "7\u00a0h 30\u00a0min" && (await pg.locator(".tile[data-hm=askeleet] .tl-v").textContent()) === "12\u00a0345");
     check("terveys: kaavio ja päivittäiset arvot", await pg.locator("#hchart .hp").count() > 60);
+    // v0.15.0: Garmin-haku napista. Palvelimen vastaus kirjoitetaan samaan dokumenttiin.
+    const garmin = f => pg.evaluate(f => { const k = "users/test-uid/meta/garmin", g = { ...window.__store.get(k), ...f }; if (f.vastattu) g.vastattu = g.pyydetty; window.__store.set(k, g); window.__notify(); return g; }, f);
+    const gteksti = () => pg.locator("#garmin [role=status]").textContent();
+    await garmin({ treeni: { id: "t1", alku: "2026-01-01T10:00:00+02:00" } }); await W(100);
+    await pg.click("#gsync"); await W(150);
+    check("garmin: nappi lähettää pyynnön ja säilyttää treenin", await gteksti() === "Haetaan Garminista…" && await pg.locator("#gsync").isDisabled() && (await garmin({})).pyydetty.length === 25 && (await garmin({})).treeni.id === "t1");
+    await garmin({ vastattu: 1, valmis: "2026-01-01T12:34:00+02:00", virhe: null }); await W(150);
+    check("garmin: valmis haku", (await gteksti()) === "Garmin haettu 1.1.2026 klo 12.34" && await pg.locator("#gsync").isEnabled());
+    if (process.env.KUVAT) await pg.screenshot({ path: `${process.env.KUVAT}/garmin-${scheme}.png` });
+    await garmin({ virhe: "raja" }); await W(150);
+    check("garmin: virhe näkyy", (await gteksti()).includes("hakuraja"));
+    await garmin({ pyydetty: "2026-01-02T10:00:00+02:00" }); await W(150);
+    check("garmin: palvelin ei vastaa", (await gteksti()).includes("ei ole vielä vastannut") && await pg.locator("#gsync").isEnabled());
     // v0.10.0: huomiot, tagit ja i-painike
     const ruutu = k => pg.locator(".tilew", { has: pg.locator(`[data-hm=${k}]`) });
     check("huomiot: jokaisessa ruudussa teksti ja i-painike", (await pg.locator(".tilew .tl-i").allTextContents()).every(t => t.trim().length > 5) && await pg.locator(".tilew .ibtn").count() === 4);
@@ -334,6 +347,7 @@ try {
     await pg.click("[data-tab=tanaan]"); await W(200); await pg.click("#custom"); await W(200); await pg.click("#cempty"); await W(200);
     await pg.click("#addex"); await W(150); await pg.fill("#exq", "kyykky"); await W(150); await pg.locator("#exres [data-n]").first().click(); await W(200);
     await pg.locator(".ex .set [data-f=r]").first().fill("5"); await pg.locator(".ex .set .ok").first().click(); await W(2400);
+    check("garmin: treenin aloitus kirjaa hakupyynnön", await pg.evaluate(() => { const t = window.__store.get("users/test-uid/meta/garmin").treeni, k = window.__store.get("users/test-uid/treenikerrat/" + t.id); return k?.tila === "kesken" && k.alku === t.alku; }));
     check("lähetys: kesken olevaa treeniä ei lähetetä", vast.saadut.length === ennen);
     await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(2400);
     check("lähetys: valmis treeni lähtee itsestään", vast.saadut.length === ennen + 1 && vast.saadut.at(-1).data.treenikerrat.length === eka.data.treenikerrat.length + 1);
@@ -362,6 +376,9 @@ try {
     check("lähetys: toisen käyttäjän dataa ei lähetetä", vast.saadut.length === ennen && await pg.locator("#lota").count() === 1);
     await pg.click("[data-tab=paino]"); await W(200);
     check("terveys: toinen käyttäjä ei näe nappia", await pg.locator("#terveys").count() === 0);
+    await pg.click("[data-tab=tanaan]"); await W(200); await pg.click("#custom"); await W(200); await pg.click("#cempty"); await W(200);
+    check("garmin: ei pyyntöä käyttäjältä ilman terveystietoja", await pg.evaluate(() => !window.__store.has("users/toinen-uid/meta/garmin")));
+    await pg.click("#cancel"); await W(200);
     await pg.click("[data-tab=vienti]"); await W(150);
     await pg.click("#logout"); await W(200); await pg.evaluate(() => { window.__uid = "test-uid"; window.__fromCache = true; });
     await pg.fill("input[name=e]", "testi@example.com"); await pg.fill("input[name=p]", "x"); await pg.click("button[type=submit]"); await W(300);

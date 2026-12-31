@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.14.0";
+const VERSION = "0.15.0";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -478,7 +478,7 @@ function baseSession(p, w, i, t, tila, taso) {
 function startWorkout(p, w, i, taso) {
   const t = weekInfo(p, w).slots[i]; const id = uid();
   const data = baseSession(p, w, i, t, "kesken", taso);
-  S.kerrat.push({ id, ...data }); save("treenikerrat", id, data); S.editId = id; render(); scrollTo(0, 0);
+  S.kerrat.push({ id, ...data }); save("treenikerrat", id, data); garminTreeni(id, data.alku); S.editId = id; render(); scrollTo(0, 0);
 }
 
 // Kesken olevan perustreenin voi nostaa plussaksi, kun kirjatut sarjat säilyvät: plus sisältää samat liikkeet samassa järjestyksessä, tai mitään ei ole vielä kirjattu.
@@ -539,7 +539,7 @@ function startCustom(base) {
   const id = uid();
   const data = { tyyppi: "oma", ohjelmaId: null, ohjelma: "Oma", jakso: "", viikko: null, slot: null, treeniId: null, treeni: nimi,
     pohjaId: base ? base.id : null, tila: "kesken", pvm: todayISO(), alku: nowISO(), loppu: "", huomio: "", lahde: "sovellus", liikkeet, sarjat: [] };
-  S.kerrat.push({ id, ...data }); save("treenikerrat", id, data);
+  S.kerrat.push({ id, ...data }); save("treenikerrat", id, data); garminTreeni(id, data.alku);
   S.mode = null; S.customName = ""; S.editId = id; render(); scrollTo(0, 0);
 }
 
@@ -1143,8 +1143,32 @@ function renderMeasurementForm() {
 // ----- Terveys (v0.9.0) -----
 // Oma palvelin kirjoittaa tiedot Firestoreen (terveys/yhteenveto, terveys/{vuosi}, laboratorio/{id}). Sovellus vain lukee niitä.
 // Nappi näkyy vain käyttäjälle, jolla on terveystietoja.
-const tervAlku = () => ({ yht: null, ladattu: false, vuodet: null, labrat: null, auki: false, osa: "yleis", mittari: "uni_h", jakso: "90", liikuntaKaikki: false });
+const tervAlku = () => ({ yht: null, garmin: null, ladattu: false, vuodet: null, labrat: null, auki: false, osa: "yleis", mittari: "uni_h", jakso: "90", liikuntaKaikki: false });
 const TERV = tervAlku();
+// ----- Garmin-haku (v0.15.0) -----
+// Sovellus kirjoittaa pyynnön dokumenttiin meta/garmin, ja oma palvelin hakee tiedot: 2 h treenin aloituksesta tai heti napista.
+// Molemmat muuttavat vain omia kenttiään (merge). Virhe ei saa häiritä kirjaamista.
+const GARMIN_ODOTUS_MS = 3 * 6e4;
+const garminPyynto = data => setDoc(userDoc("meta", "garmin"), data, { merge: true });
+function garminTreeni(id, alku) { if (TERV.yht) garminPyynto({ treeni: { id, alku } }).catch(e => console.error(e)); }
+const garminKesken = () => { const g = TERV.garmin; return !!g?.pyydetty && g.vastattu !== g.pyydetty; };
+const garminOdottaa = () => garminKesken() && Date.now() - Date.parse(TERV.garmin.pyydetty) < GARMIN_ODOTUS_MS;
+function garminTeksti() {
+  const g = TERV.garmin || {}, valmis = g.valmis || TERV.yht?.haettu;
+  if (garminOdottaa()) return "Haetaan Garminista…";
+  if (garminKesken()) return "Palvelin ei ole vielä vastannut. Haku alkaa, kun se on päällä.";
+  if (g.virhe) return { avain: "Garmin ei hyväksy avainta. Se pitää uusia palvelimella.", raja: "Garminin hakuraja tuli vastaan. Yritä myöhemmin uudelleen.", yhteys: "Garminiin ei saatu yhteyttä. Yritä uudelleen." }[g.virhe] || "Haku ei onnistunut. Yritä uudelleen.";
+  return valmis ? `Garmin haettu ${fiDate(valmis.slice(0, 10))} klo ${valmis.slice(11, 16).replace(":", ".")}` : "";
+}
+const garminRivi = () => `<div class="row space" id="garmin"><span class="small ${!garminOdottaa() && (garminKesken() || TERV.garmin?.virhe) ? "warn-text" : "muted"}" role="status">${garminTeksti()}</span><button class="small" id="gsync" style="flex:none" ${garminOdottaa() ? "disabled" : ""}>Synkronoi Garmin</button></div>`;
+function bindGarmin() {
+  clearTimeout(TERV.garminAjastin);
+  if (garminOdottaa()) TERV.garminAjastin = setTimeout(() => { if (S.mode === "terveys") render(); }, GARMIN_ODOTUS_MS - (Date.now() - Date.parse(TERV.garmin.pyydetty)) + 500);
+  document.getElementById("gsync").onclick = () => {
+    const pyydetty = nowISO(); TERV.garmin = { ...TERV.garmin, pyydetty };
+    garminPyynto({ pyydetty }).catch(e => toast("Pyyntö epäonnistui: " + e.code)); render();
+  };
+}
 const TERV_RUUDUT = ["uni_h", "hrv_ms", "leposyke", "body_battery", "askeleet", "vo2max"];
 const TERV_JAKSOT = [["7", "1 vk"], ["30", "1 kk"], ["90", "3 kk"], ["180", "6 kk"], ["365", "1 v"], ["kaikki", "Kaikki"]];
 const jaksoTyyppi = j => j === "kaikki" ? "kk" : +j > 90 ? "vk" : "pv"; // päiväarvot, viikko- tai kuukausikeskiarvot
@@ -1161,6 +1185,7 @@ function openHealth() {
     const onErr = e => { console.error(e); toast("Terveystietoja ei saatu: " + e.code, 5000); };
     const piirra = () => { if (S.mode === "terveys") render(); };
     unsub.push(onSnapshot(userCol("terveys"), snap => { TERV.vuodet = snap.docs.filter(d => d.id !== "yhteenveto").map(d => d.data()).sort((a, b) => a.vuosi - b.vuosi); piirra(); }, onErr));
+    unsub.push(onSnapshot(userDoc("meta", "garmin"), snap => { TERV.garmin = snap.exists() ? snap.data() : null; piirra(); }, onErr));
     unsub.push(onSnapshot(userCol("laboratorio"), snap => { TERV.labrat = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.pvm.localeCompare(a.pvm)); piirra(); }, onErr));
   }
   render(); scrollTo(0, 0);
@@ -1239,6 +1264,7 @@ function renderHealth() {
   const vanha = y.paivitetty && daysBetween(y.paivitetty.slice(0, 10), todayISO()) > 2;
   $view.innerHTML = `<div class="row space" style="margin-top:4px"><button class="ghost small" id="hback" style="padding-left:0">‹ Keho</button></div>
     <h1>Terveys</h1><p class="small ${vanha ? "warn-text" : "muted"}">${paiv}${vanha ? ". Uusia tietoja ei ole tullut, tarkista palvelin." : ""}</p>
+    ${garminRivi()}
     <div class="seg2" role="group" aria-label="Näkymä">${[["yleis", "Yleiskuva"], ["labrat", "Labrat"]].map(([k, n]) => `<button data-osa="${k}" class="${TERV.osa === k ? "sel" : ""}" aria-pressed="${TERV.osa === k}">${n}</button>`).join("")}</div>
     ${TERV.osa === "labrat" ? labView() : healthOverview()}`;
   document.getElementById("hback").onclick = () => { S.mode = null; render(); scrollTo(0, 0); };
@@ -1249,7 +1275,7 @@ function renderHealth() {
   const lk = document.getElementById("lkaikki"); if (lk) lk.onclick = () => { TERV.liikuntaKaikki = true; render(); };
   $view.querySelectorAll("[data-info]").forEach(b => b.onclick = () => openMetricInfo(b.dataset.info));
   $view.querySelectorAll("[data-labinfo]").forEach(b => b.onclick = () => openLabInfo(b.dataset.labinfo));
-  bindHealthChart();
+  bindHealthChart(); bindGarmin();
 }
 // ----- Terveys: huomiot ja lisätiedot (v0.10.0) -----
 // Kaksi eri vertailua, joita ei sekoiteta: yleinen viitearvo (varoitustagi) ja oma tavallinen taso (neutraali tagi).
