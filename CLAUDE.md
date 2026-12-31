@@ -36,7 +36,7 @@ Uudet kentät lisätään olemassa oleviin dokumentteihin; rakennetta ei muuteta
 - Treenin tila (`sessionResult`, v0.7.0): liike on tehty, kun siitä on vähintään yksi sarja tai se on ohitettu. Treeni on `tehty`, kun kaikki liikkeet ovat tehtyjä (kaikkia sarjoja ei tarvita). "Täydellinen" = ei ohituksia ja kaikki suunnitellut sarjat. Se lasketaan, ei tallenneta. "Treeni valmis" avaa juhlanäytön ja yhteenvedon (`celebrate`).
 - Jälkikirjaus-lippu: sarja kuitattu < 15 s edellisestä tai valmiin treenin muokkauksena. Ei näytetä käyttäjälle.
 - `eiVertailukelpoinen: true` sarjassa (v0.11.1): sarja näkyy historiassa ja viennissä, mutta ei kelpaa ennätykseksi (`bestSetFor`).
-- Tasot ja kestävyys (v0.12.0, `docs/speksit/v0.12.0.md`): ohjelman treenillä voi olla `vaihtoehto` (esim. plus), `valinnainen` ja jaksolla `plusRaja`. Valittu taso tallentuu treenikerran kenttään `taso`. Raja on ohje, ei esto. Kestävyysliike on `laji: "kesto"`, ja sen sarja on `tyyppi: "kesto"` ja kesto kentässä `aika_s`. Ohjelman vaihto säilyttää vanhan ohjelman tilanteen kentässä `meta.ohjelmaTilat`.
+- Tasot ja kestävyys (v0.12.0, `docs/speksit/v0.12.0.md`): ohjelman treenillä voi olla `vaihtoehto` (esim. plus), `valinnainen` ja jaksolla `plusRaja`. Valittu taso tallentuu treenikerran kenttään `taso`. Raja on ohje, ei esto. Kestävyysliike on `laji: "kesto"`, ja sen sarja on `tyyppi: "kesto"` ja kesto kentässä `aika_s`, valinnaiset lisätiedot `nousu_pros` ja `nopeus_kmh` (v0.13.0). Ohjelman vaihto säilyttää vanhan ohjelman tilanteen kentässä `meta.ohjelmaTilat`.
 - Palautusajastin ei ohjaa: ohitettava, ei estä kirjaamista.
 - Kehonkoostumus: eri laitteet mittaavat eri suureita. Tanitan `lihasmassa` ≠ InBody/Puhtin `luurankolihas`; `viskeraali_taso` ≠ `viskeraali_ala`. Vertailukelpoisiksi laitteiden välillä merkitään vain `ver: 1` -mittarit (paino, BMI, suositeltu paino); muut piirretään katkoviivalla laitteen vaihtuessa.
 - Lähetys omalle palvelimelle (v0.8.0, `docs/speksit/v0.8.0.md`): sama data kuin JSON-varmuuskopiossa (`backupData`). Palvelin lukee muotoa `treeni-varmuuskopio-1`, joten kenttiä ei poisteta eikä nimetä uudelleen. Osoite ja avain vain laitteen `localStorage`ssa käyttäjäkohtaisesti (toisen käyttäjän dataa ei lähetetä), ei koskaan repoon. Lähetys ei saa estää kirjaamista.
@@ -74,6 +74,7 @@ iOS 26 -henkinen: tumma ensisijainen teema, 4 pintatasoa (`--s1..--s3`) sävyero
 - v0.11.0: kaavion ajanjaksot 1 vk–kaikki ja muistutus automaattisen varmuuskopion mukaan.
 - v0.11.1: ei vertailukelpoinen -merkintä sarjalle.
 - v0.12.0: treenin tasot (perus/plus), kestävyystreenit ja ohjelman vaihto.
+- v0.13.0: nousu, nopeus ja "Sama kuin viimeksi" kestävyystreeneihin.
 
 ## Ideoita, ei päätetty
 RIR/RPE per sarja, levylaskin, fiilismerkintä (uni/energia 1–5), jaksoyhteenveto, CSV-tuonti, .xlsx-vienti, liikekohtaiset kehityskäyrät. Kysy Otolta ennen toteutusta.

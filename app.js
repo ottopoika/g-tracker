@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.12.0";
+const VERSION = "0.13.0";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -152,7 +152,10 @@ function similarity(q, name) {
 }
 const fuzzy = (q, names, min = 0.55) => names.map(n => ({ n, s: similarity(q, n) })).filter(x => x.s >= min).sort((x, y) => y.s - x.s || x.n.localeCompare(y.n, "fi"));
 
-const setsText = sets => sets.map(s => s.tyyppi === "kesto" ? fmtKg((s.aika_s || 0) / 60) + " min" : (s.paino_kg != null ? fmtKg(s.paino_kg) + "×" : "") + (s.toistot ?? "") + (s.aika_s ? s.aika_s + " s" : "") + (s.tyyppi === "dropsetti" ? " (drop)" : "")).join(", ");
+// Kestävyysliikkeen valinnaiset lisätiedot (v0.13.0). Avain = sarjan kenttä, joka viedään myös CSV:hen.
+const KESTO_KENTAT = [["nousu_pros", "Nousu", "%"], ["nopeus_kmh", "Nopeus", "km/h"]];
+const durationText = s => [fmtKg((s.aika_s || 0) / 60) + " min", ...KESTO_KENTAT.filter(([f]) => s[f] != null).map(([f, , u]) => `${fmtKg(s[f])} ${u}`)].join(" · ");
+const setsText = sets => sets.map(s => s.tyyppi === "kesto" ? durationText(s) : (s.paino_kg != null ? fmtKg(s.paino_kg) + "×" : "") + (s.toistot ?? "") + (s.aika_s ? s.aika_s + " s" : "") + (s.tyyppi === "dropsetti" ? " (drop)" : "")).join(", ");
 
 // ---------- käynnistys ----------
 onAuthStateChanged(auth, user => {
@@ -596,6 +599,11 @@ function renderWorkout(k) {
           h += `<div class="set kesto ${d ? "done" : ""} ${S._pop === `${k.id}:${li}:${si}` ? "pop" : ""}" data-si="${si}"><span class="n">min</span>
             <div class="stepper"><button data-step="min" data-d="-5" aria-label="5 minuuttia vähemmän">−</button><input inputmode="decimal" data-f="min" aria-label="Kesto minuutteina" value="${min == null ? "" : fmtKg(min)}"><button data-step="min" data-d="5" aria-label="5 minuuttia lisää">+</button></div>
             <button class="ok" data-act="${d ? "undo" : "done"}" aria-label="${d ? "Kirjattu, poista" : "Kirjaa kesto"}">✓</button></div>`;
+          const arvo = f => draft.v[`${f}${li}_${si}`] !== undefined ? draft.v[`${f}${li}_${si}`] : d ? d[f] ?? null : null;
+          const auki = draft.v["lisa" + li] || /kävely|juoks|lenkki|matto|matolla/i.test(l.nimi) || KESTO_KENTAT.some(([f]) => arvo(f) != null || prevSet?.[f] != null);
+          h += auki ? `<div class="kesto-l" data-si="${si}">${KESTO_KENTAT.map(([f, n, u]) => `<label>${n} (${u})<input inputmode="decimal" data-f="${f}" placeholder="${prevSet?.[f] != null ? "viimeksi " + fmtKg(prevSet[f]) : "valinnainen"}" value="${arvo(f) == null ? "" : fmtKg(arvo(f))}"></label>`).join("")}</div>`
+            : `<button class="ghost small" data-act="lisa">+ Nousu ja nopeus</button>`;
+          if (!d && prevSet?.tyyppi === "kesto") h += `<button class="block small same" data-act="same" data-si="${si}">Sama kuin viimeksi<small>${esc(durationText(prevSet))}</small></button>`;
           continue;
         }
         const kg = draft.v[`kg${li}_${si}`] ?? (d ? d.paino_kg : (prevInRow?.paino_kg ?? prevSet?.paino_kg ?? null));
@@ -631,6 +639,11 @@ function bindWorkout(k) {
     ex.addEventListener("input", e => {
       const f = e.target.dataset.f; const row = e.target.closest(".set");
       if (f === "kg" || f === "r" || f === "min") draft.v[`${f}${li}_${row.dataset.si}`] = num(e.target.value);
+      if (KESTO_KENTAT.some(([x]) => x === f)) {
+        const si = +e.target.closest("[data-si]").dataset.si, v = num(e.target.value), d = k.sarjat.find(s => s.liikeIndex === li && s.sarja === si + 1);
+        draft.v[`${f}${li}_${si}`] = v;
+        if (d) { d[f] = v; clearTimeout(draft._lt); draft._lt = setTimeout(() => persist(k), 800); } // jo kuitattu kesto: lisätieto tallentuu suoraan
+      }
       if (f === "note") { l.huomio = e.target.value; clearTimeout(draft._nt); draft._nt = setTimeout(() => persist(k), 800); }
     });
     ex.addEventListener("click", e => {
@@ -658,14 +671,18 @@ function bindWorkout(k) {
         if (quick) prev.jalkikirjaus = true;
         const eq = splitEquip(l.nimi);
         k.sarjat.push({ liikeIndex: li, liike: l.nimi, perusliike: eq.perusliike, valine: eq.valine, sarja: si + 1, tyyppi: kesto ? "kesto" : l.tyypit?.[si] || "tyo", tavoite: l.tavoite || "",
-          paino_kg: kg, toistot: r, aika_s: kesto ? Math.round(min * 60) : null, kirjattu: nowISO(), jalkikirjaus: !!(quick || late), id: uid() });
-        delete draft.v[`kg${li}_${si}`]; delete draft.v[`r${li}_${si}`]; delete draft.v[`min${li}_${si}`];
+          paino_kg: kg, toistot: r, aika_s: kesto ? Math.round(min * 60) : null, ...(kesto ? Object.fromEntries(KESTO_KENTAT.map(([f]) => [f, num(ex.querySelector(`.kesto-l[data-si="${si}"] [data-f="${f}"]`)?.value)]).filter(([, v]) => v != null)) : {}), kirjattu: nowISO(), jalkikirjaus: !!(quick || late), id: uid() });
+        delete draft.v[`kg${li}_${si}`]; delete draft.v[`r${li}_${si}`]; delete draft.v[`min${li}_${si}`]; KESTO_KENTAT.forEach(([f]) => delete draft.v[`${f}${li}_${si}`]);
         S._pop = `${k.id}:${li}:${si}`; navigator.vibrate?.(12);
         persist(k); render();
         if (!late && !kesto) startTimer(restSeconds(k));
       } else if (act === "undo") {
         if (!confirm("Poistetaanko tämä sarja?")) return;
         k.sarjat = k.sarjat.filter(s => !(s.liikeIndex === li && s.sarja === si + 1)); persist(k); render();
+      } else if (act === "lisa") { draft.v["lisa" + li] = true; render(); }
+      else if (act === "same") { // täyttää kentät, kuittaus tehdään itse
+        const i = +b.dataset.si, sets = lastSetsFor(l.nimi, k.id)?.sets || [], v = sets[i] || sets[sets.length - 1]; if (!v) return;
+        draft.v[`min${li}_${i}`] = (v.aika_s || 0) / 60; KESTO_KENTAT.forEach(([f]) => draft.v[`${f}${li}_${i}`] = v[f] ?? null); render();
       } else if (act === "addset") { draft.v["extra" + li] = (draft.v["extra" + li] || 0) + 1; render(); }
       else if (act === "skip") { l.ohitettu = true; persist(k); render(); }
       else if (act === "unskip") { l.ohitettu = false; persist(k); render(); }
@@ -1378,7 +1395,7 @@ function labView() {
 }
 
 // ----- Data: vienti ja tuonti -----
-const CSV_COLS = ["pvm", "ohjelma", "jakso", "viikko", "treeni", "liike", "sarja", "tyyppi", "tavoite", "paino_kg", "toistot", "aika_s", "huomio", "kirjattu", "id", "lahde", "alkuperainen", "varmuus", "perusliike", "valine", "treeni_alku", "treeni_loppu", "jalkikirjaus", "ei_vertailukelpoinen", "taso"];
+const CSV_COLS = ["pvm", "ohjelma", "jakso", "viikko", "treeni", "liike", "sarja", "tyyppi", "tavoite", "paino_kg", "toistot", "aika_s", "huomio", "kirjattu", "id", "lahde", "alkuperainen", "varmuus", "perusliike", "valine", "treeni_alku", "treeni_loppu", "jalkikirjaus", "ei_vertailukelpoinen", "taso", "nousu_pros", "nopeus_kmh"];
 const csvCell = v => { if (v == null) return ""; const s = String(v); return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const toCSV = (cols, rows) => "﻿" + [cols.join(","), ...rows.map(r => cols.map(c => csvCell(r[c])).join(","))].join("\r\n") + "\r\n";
 function flatRows() {
@@ -1390,7 +1407,7 @@ function flatRows() {
       tavoite: s.tavoite, paino_kg: s.paino_kg, toistot: s.toistot, aika_s: s.aika_s, huomio: [s.huomio, l?.huomio].filter(Boolean).join("; "),
       kirjattu: s.kirjattu || "", id: s.id, lahde: k.lahde === "sovellus" ? "sovellus" : (s.lahde || k.lahde), alkuperainen: s.alkuperainen || "", varmuus: s.varmuus || "varma",
       perusliike: s.perusliike ?? splitEquip(s.liike).perusliike, valine: s.valine ?? splitEquip(s.liike).valine,
-      treeni_alku: k.alku || "", treeni_loppu: k.loppu || "", jalkikirjaus: k.lahde === "sovellus" ? (s.jalkikirjaus ? 1 : 0) : "", ei_vertailukelpoinen: s.eiVertailukelpoinen ? 1 : "", taso: k.taso || "" });
+      treeni_alku: k.alku || "", treeni_loppu: k.loppu || "", jalkikirjaus: k.lahde === "sovellus" ? (s.jalkikirjaus ? 1 : 0) : "", ei_vertailukelpoinen: s.eiVertailukelpoinen ? 1 : "", taso: k.taso || "", nousu_pros: s.nousu_pros ?? "", nopeus_kmh: s.nopeus_kmh ?? "" });
   }
   return out;
 }
@@ -1430,6 +1447,7 @@ sarjat.csv-sarakkeet:
 - jalkikirjaus: 1 = sarja kuitattiin jälkikäteen (alle 15 s edellisestä kuittauksesta tai valmiin treenin muokkauksena), 0 = kirjattu reaaliajassa, tyhjä = vanha data.
 - ei_vertailukelpoinen (v0.11.1 alkaen): 1 = sarja ei ole vertailukelpoinen saman liikkeen muihin sarjoihin (esim. eri teline tai laite). Jätä pois ennätyksistä ja kehityskäyristä.
 - taso (v0.12.0 alkaen, myös treenikerrat.csv): perus, plus (pidempi tai kovempi vaihtoehto) tai korvaava. Tyhjä = ohjelmassa ei ollut tasoja.
+- nousu_pros, nopeus_kmh (v0.13.0 alkaen): kestävyystreenin valinnaiset lisätiedot, esim. juoksumaton nousu prosentteina ja nopeus km/h. Tyhjä = ei kirjattu.
 
 treenikerrat.csv: tyyppi = ohjelma (ohjelman mukainen) tai oma (vapaa treeni, ei siirrä ohjelman etenemistä; ohjelma = "Oma", jakso ja viikko tyhjät). pohja_id = treeni, jota käytettiin oman treenin pohjana.
 Terveys-osion tiedot (uni, palautuminen, liikunta, laboratoriotulokset) eivät ole tässä viennissä. Niiden alkuperäinen tallennuspaikka on Oton oma terveystietokanta.

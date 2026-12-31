@@ -153,6 +153,19 @@ try {
     check("tasot: valinnainen ei estä viikon valmistumista", await pg.locator(".hero").count() === 0 && await pg.locator(".slot .badge.plus", { hasText: "Valinnainen" }).count() === 1);
     await pg.click("#next"); await W(200);
     check("tasot: valinnaista ei merkitä väliin jätetyksi", (await tasoKerrat()).length === 2);
+    // v0.13.0: nousu, nopeus ja "Sama kuin viimeksi" (valinnainen kävely)
+    await pg.locator(".slot", { hasText: "Testikävely" }).locator("[data-slot]").click(); await W(200);
+    check("nousu: ei Sama kuin viimeksi -nappia ilman aiempaa", await pg.locator("[data-act=same]").count() === 0 && await pg.locator(".kesto-l input").count() === 2);
+    await pg.fill("[data-f=nousu_pros]", "5"); await pg.locator(".set.kesto .ok").click(); await W(150);
+    await pg.fill("[data-f=nopeus_kmh]", "4,5"); await W(950); await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(450);
+    await pg.click("#custom"); await W(150); await pg.click("#cempty"); await W(150); await pg.click("#addex"); await W(150); await pg.fill("#exq", "Testikävely"); await W(150); await pg.locator("#exres [data-n]").first().click(); await W(200);
+    check("nousu: edelliset arvot näkyvät", (await pg.locator(".ex .last").textContent()).includes("30 min · 5 % · 4,5 km/h") && (await pg.locator("[data-act=same] small").textContent()) === "30 min · 5 % · 4,5 km/h");
+    if (process.env.KUVAT) await pg.screenshot({ path: `${process.env.KUVAT}/nousu-${scheme}.png` });
+    await pg.fill(".set.kesto [data-f=min]", "12"); await pg.click("[data-act=same]"); await W(150);
+    check("nousu: Sama kuin viimeksi täyttää mutta ei kuittaa", (await pg.locator("[data-f=min], .kesto-l input").evaluateAll(e => e.map(x => x.value))).join("|") === "30|5|4,5" && await pg.locator(".set.done").count() === 0);
+    await pg.locator(".set.kesto .ok").click(); await W(150); await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(450);
+    const kavelyt = await pg.evaluate(() => [...window.__store].filter(([k]) => k.includes("/treenikerrat/")).flatMap(([, v]) => v.sarjat || []).filter(s => s.liike === "Testikävely"));
+    check("nousu: tallentuu ennen ja jälkeen kuittauksen", kavelyt.length === 2 && kavelyt.every(s => s.nousu_pros === 5 && s.nopeus_kmh === 4.5 && s.aika_s === 1800));
     await pg.click("[data-tab=ohjelma]"); await W(150); await pg.click("[data-ohjelma=testiohjelma]"); await W(200);
     const tila = await pg.evaluate(() => window.__store.get("users/test-uid/meta/tila"));
     check("ohjelman vaihto: aiempi viikko palautuu", tila.ohjelmaId === "testiohjelma" && tila.viikko === viikkoEnnen && !!tila.aloitus && tila.ohjelmaTilat.tasotesti.viikko === 2 && await pg.locator(".slot.is-perfect").count() === 1);
@@ -255,7 +268,7 @@ try {
       const csv = fs.readFileSync(await sarjat.path(), "utf8");
       const head = csv.replace(/^﻿/, "").split(/\r\n/)[0];
       check("CSV: sarakkeiden alku ennallaan", head.startsWith("pvm,ohjelma,jakso,viikko,treeni,liike,sarja,tyyppi,tavoite,paino_kg,toistot,aika_s,huomio,kirjattu,id,lahde,alkuperainen,varmuus"), head);
-      check("CSV: taso viimeisenä sarakkeena", head.endsWith("ei_vertailukelpoinen,taso") && csv.includes(",1800,") && csv.includes(",plus\r\n"));
+      check("CSV: uudet sarakkeet lopussa", head.endsWith("ei_vertailukelpoinen,taso,nousu_pros,nopeus_kmh") && csv.includes(",1800,") && csv.includes(",plus,,\r\n") && csv.includes(",5,4.5\r\n"));
     }
     // v0.8.0: automaattinen lähetys omalle palvelimelle
     Object.assign(vast, { tila: 202, saadut: [], esikyselyt: 0 });

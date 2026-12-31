@@ -452,3 +452,6 @@ html.splashing,html.splashing body{background:var(--brand-red)}
 .lvl-s{display:flex;flex-direction:column;gap:6px;flex:none}
 .lvl-h{margin:14px 0 2px;font-size:14px;color:var(--accent-text)}
 .set.kesto{grid-template-columns:32px 1fr 52px}
+.kesto-l{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:4px 0 10px}
+.kesto-l label{margin:0;font-size:13px;color:var(--text2)} .kesto-l input{margin-top:4px;width:100%}
+.same{margin:2px 0 8px;display:flex;flex-direction:column;align-items:center;gap:2px} .same small{font-size:13px;font-weight:500;color:var(--text2)}
