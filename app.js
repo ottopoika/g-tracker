@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.13.0";
+const VERSION = "0.14.0";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -63,7 +63,11 @@ const plusCount = (p, w) => sessionsOfWeek(p, w).filter(k => k.taso === "plus" &
 // Kestävyysliike: laji "kesto", sarjan tyyppi "kesto" ja kesto kentässä aika_s.
 const sessionExercise = l => ({ nimi: l.nimi, tavoite: l.tavoite, suunniteltu: l.nimi, sarjoja: l.sarjat.length, toistot: l.sarjat.map(s => s.toistot ?? null), tyypit: l.sarjat.map(s => s.tyyppi), ohitettu: false, huomio: "",
   ...(l.laji ? { laji: l.laji, kestot: l.sarjat.map(s => s.kesto_min ?? null) } : {}), ...(l.ohje ? { ohje: l.ohje } : {}) });
-const isDuration = name => Object.values(S.ohjelmat).some(p => p.jaksot.some(j => j.treenit.some(t => levelsOf(t).some(v => v.liikkeet.some(l => l.laji === "kesto" && l.nimi === name)))))
+// v0.14.0: laitteet, joilla kestävyysliikkeen voi eritellä osuuksiin (l.osat, sarjan liike = laitteen nimi), ja nimet, jotka kirjataan aina minuutteina.
+const LAITTEET = ["Kuntopyörä", "Juoksumatto", "Crosstrainer", "Soutulaite", "Uinti"];
+const KESTO_NIMET = new Set([...LAITTEET, "Matto", "Kävelymatto", "Pyörä", "Pyöräily", "Spinning", "Airbike", "Porraskone", "Kävely", "Ylämäkikävely", "Juoksu", "Lenkki", "Hiihto", "Jääkiekko"].map(n => n.toLowerCase()));
+const canSplit = l => l.laji === "kesto" && !KESTO_NIMET.has(l.nimi.toLowerCase());
+const isDuration = name => KESTO_NIMET.has(name.trim().toLowerCase()) || Object.values(S.ohjelmat).some(p => p.jaksot.some(j => j.treenit.some(t => levelsOf(t).some(v => v.liikkeet.some(l => l.laji === "kesto" && l.nimi === name)))))
   || S.kerrat.some(k => (k.sarjat || []).some(s => s.tyyppi === "kesto" && s.liike === name));
 const sessionsOfWeek = (p, w) => S.kerrat.filter(k => k.ohjelmaId === p.id && k.viikko === w && k.lahde === "sovellus");
 function sessionForSlot(p, w, i) { return sessionsOfWeek(p, w).find(k => k.slot === i); }
@@ -79,6 +83,18 @@ function lastSetsFor(liike, excludeId) {
   }
   return best;
 }
+// Kestävyysliikkeen viime kerta osuuksineen, esim. kuntopyörä + matto.
+function lastDurationFor(l, excludeId) {
+  let best = null;
+  for (const k of S.kerrat) {
+    if (k.id === excludeId) continue;
+    const sets = (k.sarjat || []).filter(s => s.tyyppi === "kesto" && (s.liike === l.nimi || k.liikkeet?.[s.liikeIndex]?.nimi === l.nimi)).sort((a, b) => a.sarja - b.sarja);
+    const key = (k.pvm || "0000") + (k.alku || "");
+    if (sets.length && (!best || key > best.key)) best = { key, k, sets };
+  }
+  return best;
+}
+const partsText = (sets, nimi) => sets.map(s => (s.liike && s.liike !== nimi ? s.liike + " " : "") + durationText(s)).join(" + ");
 // Kaikkien aikojen paras sarja. Vertailu arvioidulla maksimilla (Epley: kg × (1 + toistot/30)), joten 70×8 > 60×10.
 // Kehonpainoliikkeissä (ei painoa tai 0) eniten toistoja; avustetuissa (negatiivinen) vähiten apua, sitten toistot.
 const setScore = s => { const w = s.paino_kg, r = s.toistot || 0;
@@ -476,7 +492,7 @@ function plusUpgrade(k) {
 function upgradeToPlus(k) {
   const v = plusUpgrade(k); if (!v) return;
   const uudet = v.liikkeet.map(sessionExercise);
-  if (!k.sarjat.length) k.liikkeet = [...uudet, ...k.liikkeet.filter(l => l.lisatty)];
+  if (!k.sarjat.length) k.liikkeet = [...uudet.map((u, i) => k.liikkeet[i]?.osat && k.liikkeet[i].suunniteltu === u.nimi ? { ...u, osat: k.liikkeet[i].osat } : u), ...k.liikkeet.filter(l => l.lisatty)];
   else { // sarjat viittaavat liikkeen järjestysnumeroon, joten uudet liikkeet lisätään loppuun
     const n = k.liikkeet.filter(l => !l.lisatty).length;
     for (let i = 0; i < n; i++) { const { nimi, suunniteltu, ohitettu, huomio, ...muut } = uudet[i]; Object.assign(k.liikkeet[i], muut); }
@@ -558,7 +574,7 @@ function drawTimer() {
 
 // ----- treeni-näkymä -----
 function allExerciseNames() {
-  const set = new Set();
+  const set = new Set(LAITTEET);
   Object.values(S.ohjelmat).forEach(p => p.jaksot.forEach(j => j.treenit.forEach(t => levelsOf(t).forEach(v => v.liikkeet.forEach(l => set.add(l.nimi))))));
   S.kerrat.forEach(k => (k.sarjat || []).forEach(s => s.liike && set.add(s.liike)));
   (S.meta?.omatLiikkeet || []).forEach(n => set.add(n));
@@ -579,31 +595,35 @@ function renderWorkout(k) {
   if (ylos) h += `<button class="block" id="toplus">Vaihda plussaksi${ylos.kuvaus ? ` <span class="muted">· ${esc(ylos.kuvaus)}</span>` : ""}</button>`;
   (k.liikkeet || []).forEach((l, li) => {
     const done = k.sarjat.filter(s => s.liikeIndex === li);
-    const last = lastSetsFor(l.nimi, k.id), best = bestSetFor(l.nimi, k.id);
+    if (!l.laji && !done.length && k.tila === "kesken" && isDuration(l.nimi)) Object.assign(l, { laji: "kesto", sarjoja: 1, kestot: [] }); // ennen v0.14.0 lisätty esim. Kuntopyörä
+    const kesto = l.laji === "kesto", goal = l.kestot?.[0], doneMin = done.reduce((a, s) => a + (s.aika_s || 0), 0) / 60;
+    const last = kesto ? lastDurationFor(l, k.id) : lastSetsFor(l.nimi, k.id), best = bestSetFor(l.nimi, k.id);
     const newPR = best ? done.filter(s => betterSet(s, best.s)).reduce((a, s) => !a || betterSet(s, a) ? s : a, null) : null;
-    const rows = Math.max(l.sarjoja || 0, done.length) + (draft.v["extra" + li] || 0);
+    const rows = Math.max(l.sarjoja || 0, done.length, l.osat?.length || 0, ...done.map(s => s.sarja)) + (draft.v["extra" + li] || 0);
     h += `<div class="ex ${l.ohitettu ? "skipped" : ""}" data-li="${li}">
-      <div class="row space"><h3>${esc(l.nimi)}</h3>${(l.tavoite || !last) ? `<span class="tag">${esc(l.tavoite || "uusi")}</span>` : ""}</div>
+      <div class="row space"><h3>${esc(l.nimi)}</h3>${(l.tavoite || !last) ? `<span class="tag">${esc(kesto && goal && done.length ? `${fmtKg(doneMin)}/${goal} min` : l.tavoite || "uusi")}</span>` : ""}</div>
       ${l.nimi !== l.suunniteltu ? `<div class="muted small">Korvaa: ${esc(l.suunniteltu)}</div>` : ""}
-      <div class="last">${last ? `Viimeksi ${last.k.pvm ? fiDate(last.k.pvm) : "viikko " + (last.k.viikko || "?")} · <b>${esc(setsText(last.sets))}</b>` : "Ei aiempia tuloksia"}</div>
+      <div class="last">${last ? `Viimeksi ${last.k.pvm ? fiDate(last.k.pvm) : "viikko " + (last.k.viikko || "?")} · <b>${esc(kesto ? partsText(last.sets, l.nimi) : setsText(last.sets))}</b>` : "Ei aiempia tuloksia"}</div>
       ${best ? `<div class="best">${newPR ? `<span class="pr">Uusi ennätys</span> <b>${esc(setsText([newPR]))}</b> <span class="was">(ennen ${esc(setsText([best.s]))})</span>` : `Paras ${best.k.pvm ? fiDate(best.k.pvm) : "viikko " + (best.k.viikko || "?")} · <b>${esc(setsText([best.s]))}</b>`}</div>` : ""}`;
     if (l.ohje && !l.ohitettu) h += `<p class="muted small">${esc(l.ohje)}</p>`;
     if (!l.ohitettu) {
       if (l.laji !== "kesto") h += `<div class="hdr-labels"><span></span><span>kg</span><span>toistot</span><span></span></div>`;
       for (let si = 0; si < rows; si++) {
         const d = done.find(s => s.sarja === si + 1);
-        const prevSet = last?.sets[si] || last?.sets[last.sets.length - 1];
+        const osa = kesto ? d?.liike || l.osat?.[si] || l.nimi : null, osaSets = osa && osa !== l.nimi ? lastSetsFor(osa, k.id)?.sets.filter(s => s.tyyppi === "kesto") || [] : null;
+        const prevSet = osaSets ? osaSets[osaSets.length - 1] : kesto ? last?.sets.find(s => s.liike === l.nimi) : last?.sets[si] || last?.sets[last.sets.length - 1];
         const prevInRow = done.find(s => s.sarja === si);
         if (l.laji === "kesto") {
-          const min = draft.v[`min${li}_${si}`] ?? (d ? d.aika_s / 60 : (l.kestot?.[si] ?? (prevSet?.aika_s ? prevSet.aika_s / 60 : null)));
+          const min = draft.v[`min${li}_${si}`] ?? (d ? d.aika_s / 60 : (osa !== l.nimi && prevSet ? prevSet.aika_s / 60 : si === 0 && goal ? goal : prevSet && si === 0 ? prevSet.aika_s / 60 : goal ? Math.max(5, goal - doneMin) : null));
+          if (osa !== l.nimi) h += `<div class="osa row space"><b>${esc(osa)}</b>${d ? "" : `<button class="ghost small" data-act="delpart" data-si="${si}">Poista</button>`}</div>`;
           h += `<div class="set kesto ${d ? "done" : ""} ${S._pop === `${k.id}:${li}:${si}` ? "pop" : ""}" data-si="${si}"><span class="n">min</span>
             <div class="stepper"><button data-step="min" data-d="-5" aria-label="5 minuuttia vähemmän">−</button><input inputmode="decimal" data-f="min" aria-label="Kesto minuutteina" value="${min == null ? "" : fmtKg(min)}"><button data-step="min" data-d="5" aria-label="5 minuuttia lisää">+</button></div>
             <button class="ok" data-act="${d ? "undo" : "done"}" aria-label="${d ? "Kirjattu, poista" : "Kirjaa kesto"}">✓</button></div>`;
           const arvo = f => draft.v[`${f}${li}_${si}`] !== undefined ? draft.v[`${f}${li}_${si}`] : d ? d[f] ?? null : null;
-          const auki = draft.v["lisa" + li] || /kävely|juoks|lenkki|matto|matolla/i.test(l.nimi) || KESTO_KENTAT.some(([f]) => arvo(f) != null || prevSet?.[f] != null);
+          const auki = draft.v["lisa" + li] || /kävely|juoks|lenkki|matto|matolla/i.test(osa) || KESTO_KENTAT.some(([f]) => arvo(f) != null || prevSet?.[f] != null);
           h += auki ? `<div class="kesto-l" data-si="${si}">${KESTO_KENTAT.map(([f, n, u]) => `<label>${n} (${u})<input inputmode="decimal" data-f="${f}" placeholder="${prevSet?.[f] != null ? "viimeksi " + fmtKg(prevSet[f]) : "valinnainen"}" value="${arvo(f) == null ? "" : fmtKg(arvo(f))}"></label>`).join("")}</div>`
-            : `<button class="ghost small" data-act="lisa">+ Nousu ja nopeus</button>`;
-          if (!d && prevSet?.tyyppi === "kesto") h += `<button class="block small same" data-act="same" data-si="${si}">Sama kuin viimeksi<small>${esc(durationText(prevSet))}</small></button>`;
+            : osa === l.nimi && canSplit(l) ? "" : `<button class="ghost small" data-act="lisa">+ Nousu ja nopeus</button>`;
+          if (!d && osa !== l.nimi && prevSet) h += `<button class="block small same" data-act="same" data-si="${si}">Sama kuin viimeksi<small>${esc(durationText(prevSet))}</small></button>`;
           continue;
         }
         const kg = draft.v[`kg${li}_${si}`] ?? (d ? d.paino_kg : (prevInRow?.paino_kg ?? prevSet?.paino_kg ?? null));
@@ -614,6 +634,9 @@ function renderWorkout(k) {
           <div class="stepper"><button data-step="r" data-d="-1">−</button><input inputmode="numeric" data-f="r" value="${reps ?? ""}"><button data-step="r" data-d="1">+</button></div>
           <button class="ok" data-act="${d ? "undo" : "done"}" aria-label="${d ? "Kirjattu, poista" : "Kirjaa sarja"}">✓</button></div>`;
       }
+      if (kesto && last && !done.length && !l.osat?.length) h += `<button class="block small same" data-act="sameall">Sama kuin viimeksi<small>${esc(partsText(last.sets, l.nimi))}</small></button>`;
+      if (canSplit(l)) h += `<div class="osat"><span class="muted small">${done.length || l.osat?.length ? "Lisää osuus" : "Erittele laitteittain"}</span><div>${LAITTEET.map(n => `<button class="small" data-act="part" data-osa="${n}">+ ${n}</button>`).join("")}<button class="small" data-act="partother">+ Muu</button></div></div>`;
+      if (!kesto && !done.length && !last && (l.lisatty || k.tyyppi === "oma")) h += `<button class="ghost small" data-act="tomin">Kirjaa minuutteina</button>`;
       h += `<div class="ex-actions">${l.laji === "kesto" ? "" : `<button data-act="addset">+ Sarja</button>`}
         <button data-act="swap">Vaihda liike</button><button data-act="skip">Ohita</button></div>
         <input data-f="note" placeholder="Huomio (valinnainen)" value="${esc(l.huomio || "")}">`;
@@ -636,6 +659,13 @@ function bindWorkout(k) {
   const tp = document.getElementById("toplus"); if (tp) tp.onclick = () => upgradeToPlus(k);
   $view.querySelectorAll(".ex").forEach(ex => {
     const li = +ex.dataset.li; const l = k.liikkeet[li];
+    const clearRow = i => ["min", ...KESTO_KENTAT.map(([f]) => f)].forEach(f => delete draft.v[`${f}${li}_${i}`]);
+    // Ensimmäinen osuus korvaa tyhjän yhteisrivin, seuraavat lisätään perään. osat[i] = laitteen nimi, null = koko liike.
+    const addPart = name => {
+      const n = Math.max(0, ...k.sarjat.filter(s => s.liikeIndex === li).map(s => s.sarja)), osat = [...(l.osat || [])];
+      while (osat.length < n) osat.push(null);
+      osat.push(name); clearRow(osat.length - 1); l.osat = osat; persist(k); render();
+    };
     ex.addEventListener("input", e => {
       const f = e.target.dataset.f; const row = e.target.closest(".set");
       if (f === "kg" || f === "r" || f === "min") draft.v[`${f}${li}_${row.dataset.si}`] = num(e.target.value);
@@ -669,8 +699,8 @@ function bindWorkout(k) {
         const quick = prev && nowMs - Date.parse(prev.kirjattu) < 15000;
         const late = k.tila !== "kesken";
         if (quick) prev.jalkikirjaus = true;
-        const eq = splitEquip(l.nimi);
-        k.sarjat.push({ liikeIndex: li, liike: l.nimi, perusliike: eq.perusliike, valine: eq.valine, sarja: si + 1, tyyppi: kesto ? "kesto" : l.tyypit?.[si] || "tyo", tavoite: l.tavoite || "",
+        const nimi = kesto && l.osat?.[si] || l.nimi, eq = splitEquip(nimi);
+        k.sarjat.push({ liikeIndex: li, liike: nimi, perusliike: eq.perusliike, valine: eq.valine, sarja: si + 1, tyyppi: kesto ? "kesto" : l.tyypit?.[si] || "tyo", tavoite: l.tavoite || "",
           paino_kg: kg, toistot: r, aika_s: kesto ? Math.round(min * 60) : null, ...(kesto ? Object.fromEntries(KESTO_KENTAT.map(([f]) => [f, num(ex.querySelector(`.kesto-l[data-si="${si}"] [data-f="${f}"]`)?.value)]).filter(([, v]) => v != null)) : {}), kirjattu: nowISO(), jalkikirjaus: !!(quick || late), id: uid() });
         delete draft.v[`kg${li}_${si}`]; delete draft.v[`r${li}_${si}`]; delete draft.v[`min${li}_${si}`]; KESTO_KENTAT.forEach(([f]) => delete draft.v[`${f}${li}_${si}`]);
         S._pop = `${k.id}:${li}:${si}`; navigator.vibrate?.(12);
@@ -679,14 +709,28 @@ function bindWorkout(k) {
       } else if (act === "undo") {
         if (!confirm("Poistetaanko tämä sarja?")) return;
         k.sarjat = k.sarjat.filter(s => !(s.liikeIndex === li && s.sarja === si + 1)); persist(k); render();
+      } else if (act === "part") addPart(b.dataset.osa);
+      else if (act === "partother") askExercise("Laite tai laji", addPart);
+      else if (act === "delpart") {
+        const i = +b.dataset.si; l.osat.splice(i, 1);
+        k.sarjat.forEach(s => { if (s.liikeIndex === li && s.sarja > i + 1) s.sarja--; });
+        for (let j = 0; j <= l.osat.length; j++) clearRow(j);
+        if (!l.osat.length) delete l.osat;
+        persist(k); render();
+      } else if (act === "tomin") { Object.assign(l, { laji: "kesto", sarjoja: 1, kestot: [] }); persist(k); render(); }
+      else if (act === "sameall") { // täyttää koko viime kerran osuuksineen, kuittaus tehdään itse
+        const sets = lastDurationFor(l, k.id)?.sets || [];
+        if (sets.length > 1 || sets.some(s => s.liike !== l.nimi)) l.osat = sets.map(s => s.liike === l.nimi ? null : s.liike);
+        sets.forEach((v, i) => { draft.v[`min${li}_${i}`] = (v.aika_s || 0) / 60; KESTO_KENTAT.forEach(([f]) => draft.v[`${f}${li}_${i}`] = v[f] ?? null); });
+        persist(k); render();
       } else if (act === "lisa") { draft.v["lisa" + li] = true; render(); }
       else if (act === "same") { // täyttää kentät, kuittaus tehdään itse
-        const i = +b.dataset.si, sets = lastSetsFor(l.nimi, k.id)?.sets || [], v = sets[i] || sets[sets.length - 1]; if (!v) return;
+        const i = +b.dataset.si, sets = (lastSetsFor(l.osat?.[i] || l.nimi, k.id)?.sets || []).filter(s => s.tyyppi === "kesto"), v = sets[sets.length - 1]; if (!v) return;
         draft.v[`min${li}_${i}`] = (v.aika_s || 0) / 60; KESTO_KENTAT.forEach(([f]) => draft.v[`${f}${li}_${i}`] = v[f] ?? null); render();
       } else if (act === "addset") { draft.v["extra" + li] = (draft.v["extra" + li] || 0) + 1; render(); }
       else if (act === "skip") { l.ohitettu = true; persist(k); render(); }
       else if (act === "unskip") { l.ohitettu = false; persist(k); render(); }
-      else if (act === "swap") { askExercise(`Millä liikkeellä korvataan ${l.nimi}?`, name => { l.nimi = name; if (!k.sarjat.some(s => s.liikeIndex === li)) { if (isDuration(name)) Object.assign(l, { laji: "kesto", sarjoja: 1, kestot: l.kestot || [] }); else delete l.laji; } const eq = splitEquip(name); k.sarjat.forEach(s => { if (s.liikeIndex === li) Object.assign(s, { liike: name, perusliike: eq.perusliike, valine: eq.valine }); }); persist(k); render(); }); }
+      else if (act === "swap") { askExercise(`Millä liikkeellä korvataan ${l.nimi}?`, name => { const vanha = l.nimi; l.nimi = name; if (!k.sarjat.some(s => s.liikeIndex === li)) { if (isDuration(name)) Object.assign(l, { laji: "kesto", sarjoja: 1, kestot: l.kestot || [] }); else delete l.laji; if (!canSplit(l)) delete l.osat; } const eq = splitEquip(name); k.sarjat.forEach(s => { if (s.liikeIndex === li && s.liike === vanha) Object.assign(s, { liike: name, perusliike: eq.perusliike, valine: eq.valine }); }); persist(k); render(); }); }
     });
   });
   document.getElementById("addex").onclick = () => askExercise("Lisättävä liike", name => {
@@ -1438,6 +1482,7 @@ sarjat.csv-sarakkeet:
 - sarja: järjestysnumero liikkeen sisällä. tyyppi: tyo, dropsetti, restpause, kesto (v0.12.0 alkaen: kestävyystreeni, jonka kesto on sarakkeessa aika_s; paino_kg ja toistot tyhjiä) tai merkinta (pelkkä huomio ilman sarjaa).
 - tavoite: ohjelman tavoite, esim. 3x10 tai 12,10,8,6 tai 3* (2×10 + rest-pause 15).
 - paino_kg: kuorma kg. Tyhjä = kehonpaino. Negatiivinen = avustettu.
+- Kestävyystreenin osuudet (v0.14.0 alkaen): jos treeni on eritelty laitteittain, jokainen osuus on oma rivinsä ja liike on laitteen nimi, esim. Kuntopyörä 1800 s ja Juoksumatto 900 s. Treenin kesto on osuuksien summa.
 - toistot, aika_s: toistot ja pitoaika tai kestävyystreenin kesto sekunteina.
 - huomio: vapaa kommentti. kirjattu: tallennushetki.
 - lahde: sovellus = kirjattu sovelluksella; vanha_excel / vanha_muistio = harmonisoitu vanhoista merkinnöistä.

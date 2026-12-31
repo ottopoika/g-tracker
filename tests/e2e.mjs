@@ -155,20 +155,56 @@ try {
     check("tasot: valinnaista ei merkitä väliin jätetyksi", (await tasoKerrat()).length === 2);
     // v0.13.0: nousu, nopeus ja "Sama kuin viimeksi" (valinnainen kävely)
     await pg.locator(".slot", { hasText: "Testikävely" }).locator("[data-slot]").click(); await W(200);
-    check("nousu: ei Sama kuin viimeksi -nappia ilman aiempaa", await pg.locator("[data-act=same]").count() === 0 && await pg.locator(".kesto-l input").count() === 2);
+    check("nousu: ei Sama kuin viimeksi -nappia ilman aiempaa", await pg.locator("[data-act^=same]").count() === 0 && await pg.locator(".kesto-l input").count() === 2);
     await pg.fill("[data-f=nousu_pros]", "5"); await pg.locator(".set.kesto .ok").click(); await W(150);
     await pg.fill("[data-f=nopeus_kmh]", "4,5"); await W(950); await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(450);
     await pg.click("#custom"); await W(150); await pg.click("#cempty"); await W(150); await pg.click("#addex"); await W(150); await pg.fill("#exq", "Testikävely"); await W(150); await pg.locator("#exres [data-n]").first().click(); await W(200);
-    check("nousu: edelliset arvot näkyvät", (await pg.locator(".ex .last").textContent()).includes("30 min · 5 % · 4,5 km/h") && (await pg.locator("[data-act=same] small").textContent()) === "30 min · 5 % · 4,5 km/h");
+    check("nousu: edelliset arvot näkyvät", (await pg.locator(".ex .last").textContent()).includes("30 min · 5 % · 4,5 km/h") && (await pg.locator("[data-act^=same] small").textContent()) === "30 min · 5 % · 4,5 km/h");
     if (process.env.KUVAT) await pg.screenshot({ path: `${process.env.KUVAT}/nousu-${scheme}.png` });
-    await pg.fill(".set.kesto [data-f=min]", "12"); await pg.click("[data-act=same]"); await W(150);
+    await pg.fill(".set.kesto [data-f=min]", "12"); await pg.click("[data-act^=same]"); await W(150);
     check("nousu: Sama kuin viimeksi täyttää mutta ei kuittaa", (await pg.locator("[data-f=min], .kesto-l input").evaluateAll(e => e.map(x => x.value))).join("|") === "30|5|4,5" && await pg.locator(".set.done").count() === 0);
     await pg.locator(".set.kesto .ok").click(); await W(150); await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(450);
     const kavelyt = await pg.evaluate(() => [...window.__store].filter(([k]) => k.includes("/treenikerrat/")).flatMap(([, v]) => v.sarjat || []).filter(s => s.liike === "Testikävely"));
     check("nousu: tallentuu ennen ja jälkeen kuittauksen", kavelyt.length === 2 && kavelyt.every(s => s.nousu_pros === 5 && s.nopeus_kmh === 4.5 && s.aika_s === 1800));
+    // v0.14.0: erittely laitteittain (viikko 2, Testikestävyys)
+    const avaaKesto = async () => { await pg.locator(".slot", { hasText: "Testikestävyys" }).locator("[data-taso=perus]").click(); await W(200); };
+    await avaaKesto();
+    await pg.click("[data-osa=Kuntopyörä]"); await W(150);
+    check("osuudet: ensimmäinen laite käyttää yhteisriviä", await pg.locator(".set.kesto").count() === 1 && (await pg.locator(".osa b").textContent()) === "Kuntopyörä");
+    await pg.fill("[data-f=min]", "20"); await pg.locator(".set.kesto .ok").click(); await W(150);
+    await pg.click("[data-osa=Juoksumatto]"); await W(150); await pg.click("[data-osa=Uinti]"); await W(150); await pg.locator("[data-act=delpart]").last().click(); await W(150);
+    check("osuudet: toinen laite ehdottaa jäljellä olevaa aikaa, osuuden voi poistaa", await pg.locator(".set.kesto").count() === 2 && await pg.locator(".set.kesto [data-f=min]").nth(1).inputValue() === "5");
+    await pg.locator(".set.kesto [data-f=min]").nth(1).fill("15"); await pg.locator(".kesto-l [data-f=nousu_pros]").fill("6"); await pg.locator(".set.kesto .ok").nth(1).click(); await W(150);
+    check("osuudet: yhteisaika tavoitteen vieressä", (await pg.locator(".ex .tag").first().textContent()) === "35/25 min");
+    if (process.env.KUVAT) await pg.screenshot({ path: `${process.env.KUVAT}/osuudet-${scheme}.png`, fullPage: true });
+    // itse lisätty Kuntopyörä kirjataan minuutteina, tuntematon liike napista
+    await pg.click("#addex"); await W(150); await pg.fill("#exq", "Kuntopyörä"); await W(150); await pg.locator("#exres [data-n]").first().click(); await W(200);
+    check("osuudet: lisätty Kuntopyörä saa minuutit", await pg.locator(".ex").nth(1).locator("[data-f=min]").count() === 1 && await pg.locator(".ex").nth(1).locator("[data-f=kg]").count() === 0);
+    await pg.click("#finish"); await W(450);
+    check("osuudet: juhlanäytössä yhteisaika", (await pg.locator("#celeb .cb-stats").textContent()).includes("35min kestävyyttä"));
+    await pg.click("#celeb-ok"); await W(450);
+    const os = (await tasoKerrat()).find(k => k.viikko === 2 && k.treeniId === "b");
+    check("osuudet: tallentuvat omina sarjoina", os.tila === "tehty" && os.sarjat.map(s => `${s.liike}:${s.aika_s}:${s.sarja}:${s.liikeIndex}`).join() === "Kuntopyörä:1200:1:0,Juoksumatto:900:2:0" && os.sarjat[1].nousu_pros === 6);
+    await pg.click("[data-tab=historia]"); await W(200);
+    check("osuudet: eriteltyinä historiassa", (await pg.locator("#hl .sets-line", { hasText: "Juoksumatto" }).first().textContent()).includes("15 min · 6 %"));
+    await pg.click("[data-tab=tanaan]"); await W(150); await pg.click("#next"); await W(200); // ohjelma loppuun
+    await pg.click("[data-tab=ohjelma]"); await W(150); await pg.fill("#wset", "1"); await pg.click("#wbtn"); await W(150);
+    await pg.evaluate(() => { for (const [k, v] of [...window.__store]) if (k.includes("/treenikerrat/") && v.ohjelmaId === "tasotesti" && v.viikko === 1 && v.treeniId === "b") window.__store.set(k, { ...v, viikko: 9, pvm: "2020-01-01", alku: "" }); });
+    await pg.click("[data-tab=paino]"); await W(150); await pg.fill("#wkg", "99"); await pg.click("#wadd"); await W(250); await pg.click("[data-tab=tanaan]"); await W(200);
+    // ennen v0.14.0 lisätty Kuntopyörä kilokentillä korjautuu kesken olevassa treenissä
+    await avaaKesto();
+    check("osuudet: viime kerta yhteenvetona", (await pg.locator(".ex .last").textContent()).includes("Kuntopyörä 20 min + Juoksumatto 15 min · 6 %"));
+    await pg.click("[data-act=sameall]"); await W(150);
+    check("osuudet: Sama kuin viimeksi täyttää molemmat", (await pg.locator(".set.kesto [data-f=min]").evaluateAll(e => e.map(x => x.value))).join() === "20,15" && (await pg.locator(".osa b").allTextContents()).join() === "Kuntopyörä,Juoksumatto" && await pg.locator(".set.done").count() === 0);
+    await pg.evaluate(() => { const [key, v] = [...window.__store].find(([k, v]) => k.includes("/treenikerrat/") && v.tila === "kesken");
+      window.__store.set(key, { ...v, liikkeet: [...v.liikkeet, { nimi: "Kuntopyörä", tavoite: "", suunniteltu: "Kuntopyörä", sarjoja: 3, toistot: [], tyypit: [], ohitettu: false, huomio: "", lisatty: true }] }); });
+    await pg.click("#back"); await W(150); await pg.click("[data-tab=paino]"); await W(150); await pg.fill("#wkg", "99"); await pg.click("#wadd"); await W(250); await pg.click("[data-tab=tanaan]"); await W(200);
+    await pg.locator(".slot", { hasText: "Testikestävyys" }).locator("[data-open]").click(); await W(200);
+    check("osuudet: aiemmin lisätty Kuntopyörä korjautuu", await pg.locator(".ex").nth(1).locator("[data-f=min]").count() === 1);
+    await pg.click("#cancel"); await W(200);
     await pg.click("[data-tab=ohjelma]"); await W(150); await pg.click("[data-ohjelma=testiohjelma]"); await W(200);
     const tila = await pg.evaluate(() => window.__store.get("users/test-uid/meta/tila"));
-    check("ohjelman vaihto: aiempi viikko palautuu", tila.ohjelmaId === "testiohjelma" && tila.viikko === viikkoEnnen && !!tila.aloitus && tila.ohjelmaTilat.tasotesti.viikko === 2 && await pg.locator(".slot.is-perfect").count() === 1);
+    check("ohjelman vaihto: aiempi viikko palautuu", tila.ohjelmaId === "testiohjelma" && tila.viikko === viikkoEnnen && !!tila.aloitus && tila.ohjelmaTilat.tasotesti.viikko === 1 && await pg.locator(".slot.is-perfect").count() === 1);
     // historia
     await pg.click("[data-tab=historia]"); await W(250);
     check("ei vertailukelpoinen näkyy historiassa", (await pg.locator("#hl .sets-line", { hasText: "95×9" }).first().textContent()).includes("ei vertailukelpoinen"));
@@ -268,7 +304,7 @@ try {
       const csv = fs.readFileSync(await sarjat.path(), "utf8");
       const head = csv.replace(/^﻿/, "").split(/\r\n/)[0];
       check("CSV: sarakkeiden alku ennallaan", head.startsWith("pvm,ohjelma,jakso,viikko,treeni,liike,sarja,tyyppi,tavoite,paino_kg,toistot,aika_s,huomio,kirjattu,id,lahde,alkuperainen,varmuus"), head);
-      check("CSV: uudet sarakkeet lopussa", head.endsWith("ei_vertailukelpoinen,taso,nousu_pros,nopeus_kmh") && csv.includes(",1800,") && csv.includes(",plus,,\r\n") && csv.includes(",5,4.5\r\n"));
+      check("CSV: uudet sarakkeet lopussa", head.endsWith("ei_vertailukelpoinen,taso,nousu_pros,nopeus_kmh") && csv.includes(",1800,") && csv.includes(",plus,,\r\n") && csv.includes(",5,4.5\r\n") && csv.includes(",6,\r\n"));
     }
     // v0.8.0: automaattinen lähetys omalle palvelimelle
     Object.assign(vast, { tila: 202, saadut: [], esikyselyt: 0 });
