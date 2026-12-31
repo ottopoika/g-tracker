@@ -67,6 +67,7 @@ try {
   for (const scheme of (process.env.SCHEMES || "dark,light").split(",")) { // SCHEMES=dark ajaa vain yhden teeman
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme, acceptDownloads: true });
     const pg = await ctx.newPage();
+    pg.setDefaultTimeout(8000);
     const errors = []; pg.on("pageerror", e => errors.push(e.message));
     pg.on("dialog", d => d.type() === "prompt" ? d.accept("Vyötärö cm") : d.accept());
     const W = ms => pg.waitForTimeout(ms);
@@ -385,6 +386,32 @@ try {
     await pg.click("[data-tab=vienti]"); await W(150);
     await pg.click("#lpois"); await W(150);
     check("lähetys: poisto poistaa avaimen", await pg.evaluate(() => localStorage.getItem("lahetys:test-uid")) === null && await pg.locator("#lota").count() === 1);
+    // v0.16.0: kellon treenit. Pyörä ja kävely ennen aloitusta, voima päällekkäin, aamun juoksu ei kuulu treeniin.
+    await pg.evaluate(d => { for (const [k, v] of Object.entries(d)) window.__store.set("users/test-uid/" + k, v); }, terveysdata()); // sivu ladattiin välillä uudelleen, joten muisti on tyhjä
+    await pg.setInputFiles("#imp", path.join(here, "fixture.json")); await W(700);
+    await pg.click("[data-tab=tanaan]"); await W(200); await pg.click("#custom"); await W(200); await pg.click("#cempty"); await W(200);
+    for (const n of ["Kevyt testi", "Testipyöräily"]) { await pg.click("#addex"); await W(150); await pg.fill("#exq", n); await W(150); await pg.locator("#exres [data-new]").click(); await W(200); await pg.locator("[data-act=tomin]").last().click(); await W(200); }
+    const haku = pg.locator(".ex").first().locator("[data-act=kellohaku]");
+    check("kello: ilman tietoja voi pyytää haun", await haku.isEnabled() && await pg.locator("[data-act=kello]").count() === 0);
+    await haku.click(); await W(150);
+    check("kello: haku käynnissä", (await haku.textContent()).includes("Haetaan kellosta") && await haku.isDisabled());
+    await pg.evaluate(() => { const z = min => new Date(Date.now() + min * 6e4).toISOString(), t = (id, alku, min, laji, syke, maksimi, kcal) => ({ id, alku: z(alku), kesto_s: min * 60, laji, nimi: laji, syke, maksimi, kcal });
+      window.__store.set("users/test-uid/kello/2026", { vuosi: 2026, treenit: [t("0", -400, 30, "running", 150, 170, 300), t("1", -50, 30, "indoor_cycling", 120, 140, 200), t("2", -19, 10, "walking", 90, 100, 50), t("3", -5, 20, "strength_training", 105, 160, 100)] });
+      const k = "users/test-uid/meta/garmin", g = window.__store.get(k); window.__store.set(k, { ...g, vastattu: g.pyydetty, virhe: null }); window.__notify(); }); await W(250);
+    const ehdotus = pg.locator("[data-act=kello]");
+    check("kello: ehdotus lajin mukaan", (await ehdotus.locator("small").allTextContents()).join("|") === "Kuntopyörä 30 min + Kävely 10 min|Kuntopyörä 30 min", (await ehdotus.allTextContents()).join("|"));
+    if (process.env.KUVAT) await pg.screenshot({ path: `${process.env.KUVAT}/kello-${scheme}.png`, fullPage: true });
+    await ehdotus.first().click(); await W(200);
+    check("kello: täyttää osuudet mutta ei kuittaa", (await pg.locator(".osa b").allTextContents()).join() === "Kuntopyörä,Kävely" && (await pg.locator(".ex").first().locator("[data-f=min]").evaluateAll(e => e.map(x => x.value))).join() === "30,10" && await pg.locator(".set.done").count() === 0);
+    await pg.locator(".set.kesto .ok").first().click(); await W(200);
+    await pg.click("#finish"); await W(450);
+    check("kello: juhlanäytössä", (await pg.locator("#celeb .kello").textContent()).includes("60 min · syke 110 (max 160) · 350 kcal"), await pg.locator("#celeb .kello").textContent());
+    if (process.env.KUVAT) { await W(700); await pg.screenshot({ path: `${process.env.KUVAT}/kello-juhla-${scheme}.png` }); }
+    await pg.click("#celeb-ok"); await W(450);
+    await pg.click("[data-tab=historia]"); await W(200); const kortti = pg.locator("#hl details").first(); await kortti.locator("summary").click(); await W(200);
+    check("kello: historiassa yhteensä ja eriteltynä", (await kortti.locator(".kello small").allTextContents()).join("|") === "Kuntopyörä 30 min · syke 120 · 200 kcal|Kävely 10 min · syke 90 · 50 kcal|Voima 20 min · syke 105 · 100 kcal");
+    check("kello: ei vaakavieritystä", await pg.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    if (process.env.KUVAT) await pg.screenshot({ path: `${process.env.KUVAT}/kello-historia-${scheme}.png` });
     check("ei JavaScript-virheitä", errors.length === 0, errors.join(" | "));
     await ctx.close();
   }

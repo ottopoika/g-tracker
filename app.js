@@ -5,7 +5,7 @@ import {
   collection, doc, setDoc, deleteDoc, onSnapshot, writeBatch
 } from "./firebase-bundle.js";
 
-const VERSION = "0.15.0";
+const VERSION = "0.16.0";
 const firebaseConfig = {
   apiKey: "AIzaSyDTOryLjY0VBOa9DIuH02yVlxuy0JOBFKk",
   authDomain: "gym-tracker-e1050.firebaseapp.com",
@@ -195,7 +195,7 @@ onAuthStateChanged(auth, user => {
   unsub.push(onSnapshot(userCol("mittaukset"), { includeMetadataChanges: true }, snap => { if (!freshData("mittaukset", snap)) return; S.mittaukset = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); }, onErr));
   unsub.push(onSnapshot(userCol("kaynnit"), { includeMetadataChanges: true }, snap => { if (!freshData("kaynnit", snap)) return; S.kaynnit = snap.docs.map(d => ({ id: d.id, ...d.data() })); }, onErr));
   // v0.9.0: vain yhteenveto (1 luku). Historia ja labrat haetaan vasta, kun Terveys avataan.
-  unsub.push(onSnapshot(userDoc("terveys", "yhteenveto"), snap => { const eka = !TERV.ladattu; TERV.yht = snap.exists() ? snap.data() : null; TERV.ladattu = true; if (eka || S.tab === "paino") render(); }, e => { console.error(e); TERV.ladattu = true; }));
+  unsub.push(onSnapshot(userDoc("terveys", "yhteenveto"), snap => { const eka = !TERV.ladattu; TERV.yht = snap.exists() ? snap.data() : null; TERV.ladattu = true; if (TERV.yht) listenWatch(); if (eka || S.tab === "paino") render(); }, e => { console.error(e); TERV.ladattu = true; }));
 });
 // Pelkkä metatiedon muutos (välimuisti → palvelimen vahvistama) ei piirrä näkymää uudelleen. Palauttaa true, kun sisältö muuttui.
 function freshData(name, snap) {
@@ -332,6 +332,7 @@ function celebrate(k) {
           <div><b>${sum.reps}</b><span>toistoa</span></div>` : ""}
           ${sum.vol ? `<div><b>${fmtVol(sum.vol)}</b><span>volyymi</span></div>` : ""}
         </div>
+        ${watchBlock(k) || (TERV.yht && k.alku ? `<div class="kello"><small>Kellon syke ja kalorit tulevat Historiaan noin 2 h treenin aloituksesta.</small></div>` : "")}
         ${sum.prs.length ? `<div class="cb-prs"><div class="cb-h">Uudet ennätykset · ${sum.prs.length}</div>${sum.prs.map(p => `<div class="cb-pr"><span>${esc(p.liike)}</span><b>${esc(setsText([p.s]))}</b><small>ennen ${esc(setsText([p.was]))}</small></div>`).join("")}</div>` : ""}
       </div>
       <button class="cb-ok" id="celeb-ok">Jatka</button>
@@ -635,6 +636,7 @@ function renderWorkout(k) {
           <button class="ok" data-act="${d ? "undo" : "done"}" aria-label="${d ? "Kirjattu, poista" : "Kirjaa sarja"}">✓</button></div>`;
       }
       if (kesto && last && !done.length && !l.osat?.length) h += `<button class="block small same" data-act="sameall">Sama kuin viimeksi<small>${esc(partsText(last.sets, l.nimi))}</small></button>`;
+      if (kesto && !done.length && !l.osat?.length) h += watchSuggestion(k, l);
       if (canSplit(l)) h += `<div class="osat"><span class="muted small">${done.length || l.osat?.length ? "Lisää osuus" : "Erittele laitteittain"}</span><div>${LAITTEET.map(n => `<button class="small" data-act="part" data-osa="${n}">+ ${n}</button>`).join("")}<button class="small" data-act="partother">+ Muu</button></div></div>`;
       if (!kesto && !done.length && !last && (l.lisatty || k.tyyppi === "oma")) h += `<button class="ghost small" data-act="tomin">Kirjaa minuutteina</button>`;
       h += `<div class="ex-actions">${l.laji === "kesto" ? "" : `<button data-act="addset">+ Sarja</button>`}
@@ -723,7 +725,13 @@ function bindWorkout(k) {
         if (sets.length > 1 || sets.some(s => s.liike !== l.nimi)) l.osat = sets.map(s => s.liike === l.nimi ? null : s.liike);
         sets.forEach((v, i) => { draft.v[`min${li}_${i}`] = (v.aika_s || 0) / 60; KESTO_KENTAT.forEach(([f]) => draft.v[`${f}${li}_${i}`] = v[f] ?? null); });
         persist(k); render();
-      } else if (act === "lisa") { draft.v["lisa" + li] = true; render(); }
+      } else if (act === "kello") { // kellon minuutit kenttiin, eri lajit omiksi osuuksikseen
+        const ts = watchCardio(k, l), oma = LAJIVIHJEET.some(([re]) => re.test(l.nimi)); if (!ts.length) return;
+        if (canSplit(l) && !(oma && ts.length === 1)) { l.osat = ts.map(watchName); ts.forEach((t, i) => { clearRow(i); draft.v[`min${li}_${i}`] = watchMin(t); }); persist(k); }
+        else draft.v[`min${li}_0`] = Math.max(1, Math.round(ts.reduce((a, t) => a + (t.kesto_s || 0), 0) / 60));
+        render();
+      } else if (act === "kellohaku") syncGarmin();
+      else if (act === "lisa") { draft.v["lisa" + li] = true; render(); }
       else if (act === "same") { // täyttää kentät, kuittaus tehdään itse
         const i = +b.dataset.si, sets = (lastSetsFor(l.osat?.[i] || l.nimi, k.id)?.sets || []).filter(s => s.tyyppi === "kesto"), v = sets[sets.length - 1]; if (!v) return;
         draft.v[`min${li}_${i}`] = (v.aika_s || 0) / 60; KESTO_KENTAT.forEach(([f]) => draft.v[`${f}${li}_${i}`] = v[f] ?? null); render();
@@ -868,6 +876,7 @@ function renderHistory() {
     return `<details class="card"><summary><div class="row space" style="flex:1;align-items:flex-start"><div><b>${when}</b> · ${esc(k.treeni || "")}<div class="muted" style="font-size:14px">${esc(k.ohjelma || "")}</div></div>
       ${k.lahde !== "sovellus" ? `<span class="badge vanha">Vanha</span>` : k.tyyppi === "oma" ? `<span class="badge ${k.tila}">Oma</span>` : statusBadge(k, false)}</div></summary>
       ${Object.entries(byEx).map(([n, ss]) => `<div class="sets-line"><b>${esc(n)}</b>: ${esc(setsText(ss.filter(s => s.tyyppi !== "merkinta")))}${ss.filter(s => s.huomio).map(s => ` <span class="muted small">(${esc(s.huomio)})</span>`).slice(0, 2).join("")}${ss.some(s => s.eiVertailukelpoinen) ? ` <span class="muted small">(ei vertailukelpoinen)</span>` : ""}</div>`).join("") || `<p class="muted small">Ei sarjoja</p>`}
+      ${watchBlock(k)}
       ${k.huomio ? `<p class="muted small">${esc(k.huomio)}</p>` : ""}
       ${k.lahde === "sovellus" ? `<button class="ghost small" data-edit="${k.id}">Muokkaa</button>` : ""}</details>`;
   };
@@ -1143,7 +1152,7 @@ function renderMeasurementForm() {
 // ----- Terveys (v0.9.0) -----
 // Oma palvelin kirjoittaa tiedot Firestoreen (terveys/yhteenveto, terveys/{vuosi}, laboratorio/{id}). Sovellus vain lukee niitä.
 // Nappi näkyy vain käyttäjälle, jolla on terveystietoja.
-const tervAlku = () => ({ yht: null, garmin: null, ladattu: false, vuodet: null, labrat: null, auki: false, osa: "yleis", mittari: "uni_h", jakso: "90", liikuntaKaikki: false });
+const tervAlku = () => ({ yht: null, garmin: null, kello: null, kelloAuki: false, ladattu: false, vuodet: null, labrat: null, auki: false, osa: "yleis", mittari: "uni_h", jakso: "90", liikuntaKaikki: false });
 const TERV = tervAlku();
 // ----- Garmin-haku (v0.15.0) -----
 // Sovellus kirjoittaa pyynnön dokumenttiin meta/garmin, ja oma palvelin hakee tiedot: 2 h treenin aloituksesta tai heti napista.
@@ -1160,14 +1169,72 @@ function garminTeksti() {
   if (g.virhe) return { avain: "Garmin ei hyväksy avainta. Se pitää uusia palvelimella.", raja: "Garminin hakuraja tuli vastaan. Yritä myöhemmin uudelleen.", yhteys: "Garminiin ei saatu yhteyttä. Yritä uudelleen." }[g.virhe] || "Haku ei onnistunut. Yritä uudelleen.";
   return valmis ? `Garmin haettu ${fiDate(valmis.slice(0, 10))} klo ${valmis.slice(11, 16).replace(":", ".")}` : "";
 }
+// ----- Kellon treenit (v0.16.0) -----
+// Palvelin kirjoittaa kellon treenit dokumentteihin kello/{vuosi}. Ne liitetään treenikertaan ajan perusteella, eikä liitosta tallenneta.
+function listenWatch() {
+  if (TERV.kelloAuki) return;
+  TERV.kelloAuki = true;
+  const piirra = () => { if (S.mode === "terveys" || S.editId || S.tab === "historia") render(); }, virhe = e => console.error(e);
+  unsub.push(onSnapshot(userDoc("meta", "garmin"), snap => { TERV.garmin = snap.exists() ? snap.data() : null; piirra(); }, virhe));
+  unsub.push(onSnapshot(userCol("kello"), snap => { TERV.kello = snap.docs.flatMap(d => d.data().treenit || []).map(t => ({ ...t, a: Date.parse(t.alku), b: Date.parse(t.alku) + (t.kesto_s || 0) * 1000 })).sort((x, y) => x.a - y.a); piirra(); }, virhe));
+}
+const KELLO_VALI = 15 * 6e4, KELLO_MAX = 2 * 36e5;
+// Treenin aikaikkuna: aloituksesta viimeiseen sen aikana kirjattuun sarjaan (loppu voi olla painettu myöhässä), enintään 2 h.
+function sessionWindow(k) {
+  const a = Date.parse(k.alku); if (!a) return null;
+  const ajat = (k.sarjat || []).map(s => Date.parse(s.kirjattu)).filter(t => t >= a && t <= a + KELLO_MAX);
+  const loppu = ajat.length ? Math.max(...ajat) : Date.parse(k.loppu) || (k.tila === "kesken" ? Date.now() : a);
+  return [a, Math.min(Math.max(loppu, a), a + KELLO_MAX)];
+}
+// Kellon pyörä, kävely ja voima ovat omia treenejään: mukaan otetaan ikkunaan osuvat ja niihin enintään 15 min tauolla liittyvät.
+function watchFor(k) {
+  const w = TERV.kello?.length && k.lahde === "sovellus" && sessionWindow(k); if (!w) return [];
+  const osuu = (t, [a, b], vara = 0) => t.a <= b + vara && t.b >= a - vara;
+  const muut = S.kerrat.filter(x => x.id !== k.id && x.pvm === k.pvm && x.lahde === "sovellus").map(sessionWindow).filter(Boolean);
+  const vapaat = TERV.kello.filter(t => Math.abs(t.a - w[0]) < 2 * KELLO_MAX && (osuu(t, w) || !muut.some(m => osuu(t, m))));
+  const omat = new Set(); let vali = w, n;
+  do { n = omat.size; vapaat.forEach(t => { if (!omat.has(t) && osuu(t, vali, KELLO_VALI)) { omat.add(t); vali = [Math.min(vali[0], t.a), Math.max(vali[1], t.b)]; } }); } while (omat.size > n);
+  return [...omat].sort((x, y) => x.a - y.a);
+}
+const KELLO_LAJIT = [[/strength/, "Voima"], [/cycling|biking/, "Kuntopyörä"], [/elliptical/, "Crosstrainer"], [/treadmill/, "Juoksumatto"], [/rowing/, "Soutulaite"], [/swimming/, "Uinti"], [/walking|hiking/, "Kävely"], [/running/, "Juoksu"]];
+const watchName = t => KELLO_LAJIT.find(([re]) => re.test(t.laji || ""))?.[1] || t.nimi || "Muu";
+const watchMin = t => Math.max(1, Math.round((t.kesto_s || 0) / 60));
+function watchSummary(ts) {
+  const kesto = ts.reduce((a, t) => a + (t.kesto_s || 0), 0), sy = ts.filter(t => t.syke && t.kesto_s), sp = sy.reduce((a, t) => a + t.kesto_s, 0), max = Math.max(0, ...ts.map(t => t.maksimi || 0));
+  return { min: Math.round(kesto / 60), syke: sp ? Math.round(sy.reduce((a, t) => a + t.syke * t.kesto_s, 0) / sp) : null, max: max || null, kcal: Math.round(ts.reduce((a, t) => a + (t.kcal || 0), 0)) || null };
+}
+const watchText = y => [`${y.min} min`, y.syke && `syke ${y.syke}${y.max ? ` (max ${y.max})` : ""}`, y.kcal && `${y.kcal} kcal`].filter(Boolean).join(" · ");
+function watchBlock(k) {
+  const ts = watchFor(k); if (!ts.length) return "";
+  return `<div class="kello"><div><b>Kello</b> ${watchText(watchSummary(ts))}</div>${ts.length > 1 ? ts.map(t => `<small>${esc(watchName(t))} ${watchText({ ...watchSummary([t]), max: null })}</small>`).join("") : ""}</div>`;
+}
+// Kestävyysliikkeelle sopivat kellon treenit. Jos liikkeen nimi kertoo lajin (esim. Kevyt pyörä), vain se kelpaa.
+const LAJIVIHJEET = [[/pyör|spinning|bike/i, /^Kuntopyörä$/], [/kävely|matto|juoks|lenkki/i, /^(Kävely|Juoksu|Juoksumatto)$/], [/crosstrainer/i, /^Crosstrainer$/], [/soutu/i, /^Soutulaite$/], [/uinti/i, /^Uinti$/]];
+function watchCardio(k, l) {
+  const ts = watchFor(k).filter(t => watchName(t) !== "Voima"), vihje = LAJIVIHJEET.find(([re]) => re.test(l.nimi));
+  return vihje ? ts.filter(t => vihje[1].test(watchName(t))) : canSplit(l) ? ts : [];
+}
+// Ehdotus täyttää kentät, kuittaus tehdään itse. Ilman ehdotusta kesken olevasta treenistä voi pyytää haun.
+function watchSuggestion(k, l) {
+  if (!TERV.yht) return "";
+  const ts = watchCardio(k, l);
+  if (ts.length) return `<button class="block small same" data-act="kello">Käytä kellon aikaa<small>${esc(ts.map(t => `${watchName(t)} ${watchMin(t)} min`).join(" + "))}</small></button>`;
+  if (k.tila !== "kesken") return "";
+  const haettu = TERV.garmin?.pyydetty && !garminKesken() && Date.parse(TERV.garmin.pyydetty) > Date.parse(k.alku);
+  return `<button class="block small same" data-act="kellohaku" ${garminOdottaa() ? "disabled" : ""}>${garminOdottaa() ? "Haetaan kellosta…" : "Hae aika kellosta"}<small>${garminOdottaa() ? "noin puoli minuuttia" : garminKesken() || TERV.garmin?.virhe && haettu ? garminTeksti() : haettu ? "Sopivaa treeniä ei löytynyt vielä. Onko kello synkannut puhelimeen?" : "Lopeta ensin treeni kellosta"}</small></button>`;
+}
 const garminRivi = () => `<div class="row space" id="garmin"><span class="small ${!garminOdottaa() && (garminKesken() || TERV.garmin?.virhe) ? "warn-text" : "muted"}" role="status">${garminTeksti()}</span><button class="small" id="gsync" style="flex:none" ${garminOdottaa() ? "disabled" : ""}>Synkronoi Garmin</button></div>`;
-function bindGarmin() {
+function syncGarmin() {
+  const pyydetty = nowISO(); TERV.garmin = { ...TERV.garmin, pyydetty };
+  garminPyynto({ pyydetty }).catch(e => toast("Pyyntö epäonnistui: " + e.code)); garminOdotus(); render();
+}
+function garminOdotus() { // vastaamaton pyyntö ei jää näkymään ikuisesti haettavana
   clearTimeout(TERV.garminAjastin);
-  if (garminOdottaa()) TERV.garminAjastin = setTimeout(() => { if (S.mode === "terveys") render(); }, GARMIN_ODOTUS_MS - (Date.now() - Date.parse(TERV.garmin.pyydetty)) + 500);
-  document.getElementById("gsync").onclick = () => {
-    const pyydetty = nowISO(); TERV.garmin = { ...TERV.garmin, pyydetty };
-    garminPyynto({ pyydetty }).catch(e => toast("Pyyntö epäonnistui: " + e.code)); render();
-  };
+  if (garminOdottaa()) TERV.garminAjastin = setTimeout(() => { if (S.mode === "terveys" || S.editId) render(); }, GARMIN_ODOTUS_MS - (Date.now() - Date.parse(TERV.garmin.pyydetty)) + 500);
+}
+function bindGarmin() {
+  garminOdotus();
+  document.getElementById("gsync").onclick = syncGarmin;
 }
 const TERV_RUUDUT = ["uni_h", "hrv_ms", "leposyke", "body_battery", "askeleet", "vo2max"];
 const TERV_JAKSOT = [["7", "1 vk"], ["30", "1 kk"], ["90", "3 kk"], ["180", "6 kk"], ["365", "1 v"], ["kaikki", "Kaikki"]];
@@ -1185,7 +1252,6 @@ function openHealth() {
     const onErr = e => { console.error(e); toast("Terveystietoja ei saatu: " + e.code, 5000); };
     const piirra = () => { if (S.mode === "terveys") render(); };
     unsub.push(onSnapshot(userCol("terveys"), snap => { TERV.vuodet = snap.docs.filter(d => d.id !== "yhteenveto").map(d => d.data()).sort((a, b) => a.vuosi - b.vuosi); piirra(); }, onErr));
-    unsub.push(onSnapshot(userDoc("meta", "garmin"), snap => { TERV.garmin = snap.exists() ? snap.data() : null; piirra(); }, onErr));
     unsub.push(onSnapshot(userCol("laboratorio"), snap => { TERV.labrat = snap.docs.map(d => ({ id: d.id, ...d.data() })).sort((a, b) => b.pvm.localeCompare(a.pvm)); piirra(); }, onErr));
   }
   render(); scrollTo(0, 0);
@@ -1521,7 +1587,7 @@ sarjat.csv-sarakkeet:
 - nousu_pros, nopeus_kmh (v0.13.0 alkaen): kestävyystreenin valinnaiset lisätiedot, esim. juoksumaton nousu prosentteina ja nopeus km/h. Tyhjä = ei kirjattu.
 
 treenikerrat.csv: tyyppi = ohjelma (ohjelman mukainen) tai oma (vapaa treeni, ei siirrä ohjelman etenemistä; ohjelma = "Oma", jakso ja viikko tyhjät). pohja_id = treeni, jota käytettiin oman treenin pohjana.
-Terveys-osion tiedot (uni, palautuminen, liikunta, laboratoriotulokset) eivät ole tässä viennissä. Niiden alkuperäinen tallennuspaikka on Oton oma terveystietokanta.
+Terveys-osion tiedot (uni, palautuminen, liikunta, laboratoriotulokset) ja kellon treenit (syke, kalorit) eivät ole tässä viennissä. Niiden alkuperäinen tallennuspaikka on Oton oma terveystietokanta.
 Uudet sarakkeet lisätään aina tiedoston loppuun, joten vanhojen vientien sarakkeet säilyvät samoilla paikoilla.
 `;
 function measurementRows() {
