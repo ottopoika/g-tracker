@@ -126,6 +126,36 @@ try {
     await pg.locator("#exres [data-n]").first().click(); await W(200);
     await pg.locator(".ex .set .ok").first().click(); await W(150);
     await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(400);
+    // v0.12.0: ohjelman vaihto, perus/plus-tasot ja kestävyystreenit
+    await pg.click("[data-tab=vienti]"); await W(150); await pg.setInputFiles("#imp", path.join(here, "fixture-tasot.json")); await W(400);
+    check("tasot: tuonti ei vaihda ohjelmaa itsestään", (await pg.locator("#toast").textContent()).includes("Ota uusi ohjelma käyttöön") && await pg.evaluate(() => window.__store.get("users/test-uid/meta/tila").ohjelmaId) === "testiohjelma");
+    const viikkoEnnen = await pg.evaluate(() => window.__store.get("users/test-uid/meta/tila").viikko);
+    await pg.click("[data-tab=ohjelma]"); await W(150); await pg.click("[data-ohjelma=tasotesti]"); await W(200); await pg.click("#start"); await W(200);
+    check("tasot: kaksi vaihtoehtoa tarjolla", (await pg.locator(".hero .lvl b").allTextContents()).join() === "Perus,Plus" && (await pg.locator("#plussat").textContent()).includes("0/1"));
+    if (process.env.KUVAT) await pg.screenshot({ path: `${process.env.KUVAT}/tasot-${scheme}.png`, fullPage: true });
+    await pg.click(".hero .lvl [data-taso=perus]"); await W(200);
+    await pg.locator(".ex .set .ok").first().click(); await W(150);
+    await pg.click("#toplus"); await W(200);
+    check("tasot: kesken oleva perus nousee plussaksi ja sarja säilyy", await pg.locator(".ex").count() === 2 && await pg.locator(".set.done").count() === 1 && await pg.locator(".badge.plus").count() === 1 && await pg.locator("#toplus").count() === 0);
+    await pg.locator(".ex .set .ok").nth(1).click(); await W(150); await pg.click("#timer #tskip"); await pg.locator(".set.kesto .ok").click(); await W(200);
+    check("kestävyys: ei palautusajastinta", !(await pg.locator("#timer").isVisible()));
+    if (process.env.KUVAT) await pg.screenshot({ path: `${process.env.KUVAT}/treeni-${scheme}.png`, fullPage: true });
+    await pg.click("#finish"); await W(450);
+    check("kestävyys: minuutit juhlanäytössä", (await pg.locator("#celeb .cb-stats").textContent()).includes("15min kestävyyttä"));
+    await pg.click("#celeb-ok"); await W(450);
+    check("tasot: plussat lasketaan", (await pg.locator("#plussat").textContent()).includes("1/1") && (await pg.locator("#plussat").textContent()).includes("riittää"));
+    await pg.click(".hero .lvl [data-taso=perus]"); await W(200);
+    check("kestävyys: tavoite ja viime kerta näkyvät", await pg.locator(".set.kesto [data-f=min]").inputValue() === "25" && (await pg.locator(".ex .last").textContent()).includes("15 min"));
+    await pg.locator(".set.kesto [data-step=min]").nth(1).click(); await pg.locator(".set.kesto .ok").click(); await W(150); await pg.click("#finish"); await W(450); await pg.click("#celeb-ok"); await W(450);
+    const tasoKerrat = () => pg.evaluate(() => [...window.__store].filter(([k, v]) => k.includes("/treenikerrat/") && v.ohjelmaId === "tasotesti").map(([, v]) => v));
+    const kk = await tasoKerrat();
+    check("kestävyys: tallentuu sekunteina, ei painoa eikä toistoja", kk.some(k => k.taso === "perus" && k.sarjat[0].tyyppi === "kesto" && k.sarjat[0].aika_s === 1800 && k.sarjat[0].toistot === null && k.sarjat[0].paino_kg === null));
+    check("tasot: valinnainen ei estä viikon valmistumista", await pg.locator(".hero").count() === 0 && await pg.locator(".slot .badge.plus", { hasText: "Valinnainen" }).count() === 1);
+    await pg.click("#next"); await W(200);
+    check("tasot: valinnaista ei merkitä väliin jätetyksi", (await tasoKerrat()).length === 2);
+    await pg.click("[data-tab=ohjelma]"); await W(150); await pg.click("[data-ohjelma=testiohjelma]"); await W(200);
+    const tila = await pg.evaluate(() => window.__store.get("users/test-uid/meta/tila"));
+    check("ohjelman vaihto: aiempi viikko palautuu", tila.ohjelmaId === "testiohjelma" && tila.viikko === viikkoEnnen && !!tila.aloitus && tila.ohjelmaTilat.tasotesti.viikko === 2 && await pg.locator(".slot.is-perfect").count() === 1);
     // historia
     await pg.click("[data-tab=historia]"); await W(250);
     check("ei vertailukelpoinen näkyy historiassa", (await pg.locator("#hl .sets-line", { hasText: "95×9" }).first().textContent()).includes("ei vertailukelpoinen"));
@@ -225,6 +255,7 @@ try {
       const csv = fs.readFileSync(await sarjat.path(), "utf8");
       const head = csv.replace(/^﻿/, "").split(/\r\n/)[0];
       check("CSV: sarakkeiden alku ennallaan", head.startsWith("pvm,ohjelma,jakso,viikko,treeni,liike,sarja,tyyppi,tavoite,paino_kg,toistot,aika_s,huomio,kirjattu,id,lahde,alkuperainen,varmuus"), head);
+      check("CSV: taso viimeisenä sarakkeena", head.endsWith("ei_vertailukelpoinen,taso") && csv.includes(",1800,") && csv.includes(",plus\r\n"));
     }
     // v0.8.0: automaattinen lähetys omalle palvelimelle
     Object.assign(vast, { tila: 202, saadut: [], esikyselyt: 0 });

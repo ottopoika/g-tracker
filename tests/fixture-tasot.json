@@ -1,0 +1,149 @@
+{
+ "muoto": "treeni-kayttoonotto-1",
+ "ohjelmat": [
+  {
+   "id": "tasotesti",
+   "nimi": "Tasotesti",
+   "viikkoja": 2,
+   "jaksot": [
+    {
+     "id": "t1",
+     "nimi": "Jakso",
+     "tyyppi": "testi",
+     "ohje": "Keksitty testiohjelma.",
+     "lepo_s": 60,
+     "plusRaja": 1,
+     "treenit": [
+      {
+       "id": "a",
+       "nimi": "Testisali",
+       "kuvaus": "1 liike",
+       "liikkeet": [
+        {
+         "nimi": "Penkkipunnerrus",
+         "tavoite": "2x8",
+         "sarjat": [
+          {
+           "toistot": 8,
+           "tyyppi": "tyo"
+          },
+          {
+           "toistot": 8,
+           "tyyppi": "tyo"
+          }
+         ]
+        }
+       ],
+       "vaihtoehto": {
+        "taso": "plus",
+        "kuvaus": "1 liike + 15 min testipyörä",
+        "liikkeet": [
+         {
+          "nimi": "Penkkipunnerrus",
+          "tavoite": "2x8",
+          "sarjat": [
+           {
+            "toistot": 8,
+            "tyyppi": "tyo"
+           },
+           {
+            "toistot": 8,
+            "tyyppi": "tyo"
+           }
+          ]
+         },
+         {
+          "nimi": "Testipyörä",
+          "tavoite": "15 min",
+          "laji": "kesto",
+          "sarjat": [
+           {
+            "tyyppi": "kesto",
+            "kesto_min": 15
+           }
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "id": "b",
+       "nimi": "Testikestävyys",
+       "kuvaus": "25 min",
+       "liikkeet": [
+        {
+         "nimi": "Testipyörä",
+         "tavoite": "25 min",
+         "laji": "kesto",
+         "ohje": "Testiohje.",
+         "sarjat": [
+          {
+           "tyyppi": "kesto",
+           "kesto_min": 25
+          }
+         ]
+        }
+       ],
+       "vaihtoehto": {
+        "taso": "plus",
+        "kuvaus": "45 min",
+        "liikkeet": [
+         {
+          "nimi": "Testipyörä",
+          "tavoite": "45 min",
+          "laji": "kesto",
+          "ohje": "Testiohje.",
+          "sarjat": [
+           {
+            "tyyppi": "kesto",
+            "kesto_min": 45
+           }
+          ]
+         }
+        ]
+       }
+      },
+      {
+       "id": "c",
+       "nimi": "Testikävely",
+       "kuvaus": "30 min",
+       "taso": "plus",
+       "valinnainen": true,
+       "liikkeet": [
+        {
+         "nimi": "Testikävely",
+         "tavoite": "30 min",
+         "laji": "kesto",
+         "sarjat": [
+          {
+           "tyyppi": "kesto",
+           "kesto_min": 30
+          }
+         ]
+        }
+       ]
+      }
+     ],
+     "viikot": [
+      {
+       "viikko": 1,
+       "treenit": [
+        "a",
+        "b",
+        "c"
+       ]
+      },
+      {
+       "viikko": 2,
+       "treenit": [
+        "a",
+        "b",
+        "c"
+       ]
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}
